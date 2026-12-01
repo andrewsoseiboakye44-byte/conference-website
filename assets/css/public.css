@@ -587,6 +587,27 @@
   margin-bottom: 8px;
 }
 
+.reg-status-banner[hidden] {
+  display: none !important;
+}
+
+.reg-status-banner--open {
+  background: linear-gradient(145deg, #064E3B 0%, #0F172A 100%);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.reg-status-banner--open .reg-status-banner__icon {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #34D399;
+}
+
+.reg-status-banner__badge.badge--open {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #6EE7B7;
+}
+
 .reg-status-banner__badge.badge--closed {
   background: rgba(239, 68, 68, 0.18);
   border-color: rgba(239, 68, 68, 0.35);

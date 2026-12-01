@@ -226,11 +226,14 @@ function renderRegistrationAccess(data) {
   }
 
   // Determine status setting ('open', 'closed', 'auto')
+  // Prefer dedicated boolean column when explicitly present (migration 017+)
   let statusSetting = 'open';
-  if (data.is_registration_open === false || regFallback.is_open === false || regFallback.status === 'closed') {
-    statusSetting = 'closed';
-  } else if (regFallback.status === 'auto' || (data.is_registration_open === null && (data.registration_start_date || regFallback.start_date))) {
+  if (typeof data.is_registration_open === 'boolean') {
+    statusSetting = data.is_registration_open ? 'open' : 'closed';
+  } else if (data.is_registration_open === null && (data.registration_start_date || regFallback.start_date || regFallback.status === 'auto')) {
     statusSetting = 'auto';
+  } else if (regFallback.status === 'closed' || regFallback.is_open === false) {
+    statusSetting = 'closed';
   } else if (regFallback.status) {
     statusSetting = regFallback.status;
   }
@@ -240,7 +243,8 @@ function renderRegistrationAccess(data) {
   const customMessage = data.registration_closed_message || regFallback.closed_message || '';
   const confName = data.conference_name || 'Annual Conference';
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
   let locked = false;
   let lockReason = ''; // 'upcoming' | 'ended' | 'closed'
@@ -256,16 +260,12 @@ function renderRegistrationAccess(data) {
       locked = true;
       lockReason = 'ended';
     }
-  } else if (statusSetting === 'open') {
-    if (endDate && todayStr > endDate) {
-      locked = true;
-      lockReason = 'ended';
-    }
   }
 
   isRegistrationLocked = locked;
 
   const banner = document.getElementById('reg-status-banner');
+  const bannerIconWrap = banner?.querySelector('.reg-status-banner__icon');
   const badge = document.getElementById('reg-status-banner-badge');
   const badgeText = document.getElementById('reg-status-badge-text');
   const title = document.getElementById('reg-status-banner-title');
@@ -279,6 +279,12 @@ function renderRegistrationAccess(data) {
   if (locked) {
     if (banner) {
       banner.hidden = false;
+      banner.className = 'reg-status-banner';
+      if (bannerIconWrap) {
+        bannerIconWrap.innerHTML = lockReason === 'upcoming'
+          ? '<i class="bi bi-calendar2-week-fill"></i>'
+          : '<i class="bi bi-lock-fill"></i>';
+      }
       if (badge) {
         badge.className = 'reg-status-banner__badge';
         if (lockReason === 'closed') badge.classList.add('badge--closed');
@@ -358,8 +364,32 @@ function renderRegistrationAccess(data) {
       `;
     }
   } else {
-    // Unlocked / Open
-    if (banner) banner.hidden = true;
+    // Unlocked / Open — update banner clearly so attendees know registration is open!
+    if (banner) {
+      banner.hidden = false;
+      banner.className = 'reg-status-banner reg-status-banner--open';
+      if (bannerIconWrap) {
+        bannerIconWrap.innerHTML = '<i class="bi bi-check-circle-fill"></i>';
+      }
+      if (badge) {
+        badge.className = 'reg-status-banner__badge badge--open';
+        const badgeIcon = badge.querySelector('i');
+        if (badgeIcon) badgeIcon.className = 'bi bi-unlock-fill';
+      }
+      if (badgeText) badgeText.textContent = 'Registration Is Open';
+      if (title) title.textContent = `${confName} Registration Is Now Open`;
+      if (message) {
+        message.textContent = `Registration is open! Select your category below (Individual, Institution, or Church) and fill in your details to receive your instant confirmation pass.`;
+      }
+      if (datesWrap && dateText) {
+        if (endDate && todayStr <= endDate) {
+          datesWrap.style.display = 'inline-flex';
+          dateText.textContent = `Registration closes: ${formatDate(endDate)}`;
+        } else {
+          datesWrap.style.display = 'none';
+        }
+      }
+    }
     if (regCard) regCard.classList.remove('reg-card--locked');
     if (form) {
       form.querySelectorAll('input, select, textarea').forEach((el) => {

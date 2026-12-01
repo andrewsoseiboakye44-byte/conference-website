@@ -199,10 +199,12 @@ async function loadSettings() {
       }
 
       let regStatusVal = 'open';
-      if (data.is_registration_open === false || regFallback.is_open === false || regFallback.status === 'closed') {
-        regStatusVal = 'closed';
-      } else if (data.is_registration_open === null && (data.registration_start_date || regFallback.start_date)) {
+      if (typeof data.is_registration_open === 'boolean') {
+        regStatusVal = data.is_registration_open ? 'open' : 'closed';
+      } else if (data.is_registration_open === null && (data.registration_start_date || regFallback.start_date || regFallback.status === 'auto')) {
         regStatusVal = 'auto';
+      } else if (regFallback.status === 'closed' || regFallback.is_open === false) {
+        regStatusVal = 'closed';
       } else if (regFallback.status) {
         regStatusVal = regFallback.status;
       }
@@ -966,6 +968,10 @@ async function handleSave(e) {
     }
     if (flyerFileInput) flyerFileInput.value = '';
     isFlyerMarkedForRemoval = false;
+
+    try {
+      localStorage.removeItem('cached_conference_settings');
+    } catch {}
 
     displayCurrentFlyer(currentFlyerUrl);
     updatePreview();
