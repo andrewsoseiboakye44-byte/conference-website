@@ -843,13 +843,30 @@ async function handleSave(e) {
       note: document.getElementById('cf-momo-note')?.value.trim() || null,
     };
 
+    let existingSmsGateway = null;
+    try {
+      const { data: existingRow } = await supabase
+        .from('conference_settings')
+        .select('daily_time')
+        .limit(1)
+        .maybeSingle();
+      if (typeof existingRow?.daily_time === 'string' && existingRow.daily_time.trim().startsWith('{')) {
+        const parsedExisting = JSON.parse(existingRow.daily_time);
+        if (parsedExisting?.sms_gateway) {
+          existingSmsGateway = parsedExisting.sms_gateway;
+        }
+      }
+    } catch {}
+
     const payload = {
       conference_name: nameVal,
       theme_scripture: document.getElementById('cf-theme')?.value.trim() || null,
       venue: document.getElementById('cf-venue')?.value.trim() || null,
       start_date: document.getElementById('cf-start')?.value || null,
       end_date: document.getElementById('cf-end')?.value || null,
-      daily_time: summaryTime,
+      daily_time: existingSmsGateway
+        ? JSON.stringify({ summary: summaryTime || '', sms_gateway: existingSmsGateway })
+        : summaryTime,
       schedule: scheduleDays,
       description: document.getElementById('cf-desc')?.value.trim() || null,
       flyer_image_url: flyerUrl,
@@ -897,7 +914,8 @@ async function handleSave(e) {
           summary: summaryTime || '',
           schedule: scheduleDays,
           momo: momoData,
-          registration: regData
+          registration: regData,
+          ...(existingSmsGateway ? { sms_gateway: existingSmsGateway } : {}),
         });
         saveError = (await supabase.from('conference_settings').update(payload).eq('id', settingsId)).error;
       }
@@ -925,7 +943,8 @@ async function handleSave(e) {
           summary: summaryTime || '',
           schedule: scheduleDays,
           momo: momoData,
-          registration: regData
+          registration: regData,
+          ...(existingSmsGateway ? { sms_gateway: existingSmsGateway } : {}),
         });
         const fallbackRes = await supabase.from('conference_settings').insert(payload).select('id').single();
         saveError = fallbackRes.error;

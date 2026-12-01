@@ -110,14 +110,16 @@ function applyConferenceSettings(data) {
     const effectiveEnd = data.end_date || (regDates && regDates.end_date);
 
     let dateText = '';
+    const safeDateFormat = (isoDate) => {
+      const normalized = /^\d{4}-\d{2}-\d{2}$/.test(isoDate) ? `${isoDate}T12:00:00` : isoDate;
+      return new Date(normalized).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    };
     if (effectiveStart && effectiveEnd) {
-      const opts = { day: 'numeric', month: 'short', year: 'numeric' };
-      const start = new Date(effectiveStart).toLocaleDateString('en-GB', opts);
-      const end = new Date(effectiveEnd).toLocaleDateString('en-GB', opts);
+      const start = safeDateFormat(effectiveStart);
+      const end = safeDateFormat(effectiveEnd);
       dateText = cleanTime ? `${start} – ${end} · ${cleanTime}` : `${start} – ${end}`;
     } else if (effectiveStart) {
-      const opts = { day: 'numeric', month: 'short', year: 'numeric' };
-      const start = new Date(effectiveStart).toLocaleDateString('en-GB', opts);
+      const start = safeDateFormat(effectiveStart);
       dateText = cleanTime ? `${start} · ${cleanTime}` : `Date: ${start}`;
     } else if (cleanTime) {
       dateText = cleanTime;
@@ -463,7 +465,8 @@ function renderPublicSchedule(scheduleList, confData) {
       let dateLabel = '';
       if (day.date) {
         try {
-          const d = new Date(day.date);
+          const normalized = /^\d{4}-\d{2}-\d{2}$/.test(day.date) ? `${day.date}T12:00:00` : day.date;
+          const d = new Date(normalized);
           dateLabel = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
         } catch {
           dateLabel = day.date;
@@ -896,6 +899,12 @@ function setupForm() {
 
       const successEl = document.getElementById('reg-success');
       if (successEl) successEl.hidden = true;
+
+      const smsStatusEl = document.getElementById('pass-sms-status');
+      if (smsStatusEl) {
+        smsStatusEl.style.display = 'none';
+        smsStatusEl.innerHTML = '';
+      }
 
       const regSection = document.getElementById('register');
       if (regSection) regSection.scrollIntoView({ behavior: 'smooth', block: 'start' });

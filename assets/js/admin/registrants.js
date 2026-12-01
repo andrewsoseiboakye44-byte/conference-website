@@ -457,34 +457,44 @@ async function handleDeleteRegistrant(id, name, closeDetailsModal = false) {
   }
 }
 
+let checkinBusy = false;
+
 async function toggleCheckin(id, isCurrentlyCheckedIn) {
-  const { error } = await supabase
-    .from('registrants')
-    .update({
-      is_checked_in: !isCurrentlyCheckedIn,
-      checked_in_at: !isCurrentlyCheckedIn ? new Date().toISOString() : null,
-    })
-    .eq('id', id);
+  if (checkinBusy) return;
+  checkinBusy = true;
+  try {
+    const { error } = await supabase
+      .from('registrants')
+      .update({
+        is_checked_in: !isCurrentlyCheckedIn,
+        checked_in_at: !isCurrentlyCheckedIn ? new Date().toISOString() : null,
+      })
+      .eq('id', id);
 
-  if (error) {
-    showToast('Could not update check-in status.', 'error');
-    return;
+    if (error) {
+      showToast('Could not update check-in status.', 'error');
+      return;
+    }
+
+    if (!isCurrentlyCheckedIn) {
+      const reg = cachedRegistrants.get(id);
+      const paxCount = Math.max(1, Number(reg?.number_of_members) || 1);
+      const { data: { user } } = await supabase.auth.getUser();
+      await supabase.from('check_ins').insert({
+        registrant_id: id,
+        sex: paxCount > 1 ? 'group' : 'male',
+        adults: paxCount,
+        children: 0,
+        checked_in_by: user?.id || null,
+      });
+    } else {
+      await supabase.from('check_ins').delete().eq('registrant_id', id);
+    }
+
+    await loadTable();
+  } finally {
+    checkinBusy = false;
   }
-
-  if (!isCurrentlyCheckedIn) {
-    const { data: { user } } = await supabase.auth.getUser();
-    await supabase.from('check_ins').insert({
-      registrant_id: id,
-      sex: 'group',
-      adults: 1,
-      children: 0,
-      checked_in_by: user.id,
-    });
-  } else {
-    await supabase.from('check_ins').delete().eq('registrant_id', id);
-  }
-
-  await loadTable();
 }
 
 async function exportCsv() {

@@ -196,6 +196,21 @@ function bindUserFormAndModals() {
 // Fetch Ushers + Usher-Only Event Records
 // -------------------------------------------------------------
 
+async function fetchAllPaged(buildPageQuery) {
+  const PAGE_SIZE = 1000;
+  let all = [];
+  let from = 0;
+  while (true) {
+    const { data, error } = await buildPageQuery().range(from, from + PAGE_SIZE - 1);
+    if (error) return { data: all, error };
+    const rows = data || [];
+    all = all.concat(rows);
+    if (rows.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+  return { data: all, error: null };
+}
+
 async function fetchAllUsherData() {
   let profilesRes = await supabase
     .from('profiles')
@@ -217,22 +232,25 @@ async function fetchAllUsherData() {
   cachedUshers = profilesRes.data || [];
 
   const [checkInsRes, logsRes, walkInsRes] = await Promise.all([
-    supabase
-      .from('check_ins')
-      .select('id, registrant_id, adults, children, sex, checked_in_by, checked_in_at, registrants(full_name, church_affiliation, category, contact_phone)')
-      .order('checked_in_at', { ascending: false })
-      .limit(1000),
-    supabase
-      .from('usher_activity_log')
-      .select('id, usher_id, action, registrant_id, details, created_at, registrants(full_name, church_affiliation, contact_phone)')
-      .order('created_at', { ascending: false })
-      .limit(1000),
-    supabase
-      .from('registrants')
-      .select('id, full_name, category, church_affiliation, contact_phone, number_of_members, registered_by, registered_via, created_at')
-      .eq('registered_via', 'usher')
-      .order('created_at', { ascending: false })
-      .limit(1000),
+    fetchAllPaged(() =>
+      supabase
+        .from('check_ins')
+        .select('id, registrant_id, adults, children, sex, checked_in_by, checked_in_at, registrants(full_name, church_affiliation, category, contact_phone)')
+        .order('checked_in_at', { ascending: false })
+    ),
+    fetchAllPaged(() =>
+      supabase
+        .from('usher_activity_log')
+        .select('id, usher_id, action, registrant_id, details, created_at, registrants(full_name, church_affiliation, contact_phone)')
+        .order('created_at', { ascending: false })
+    ),
+    fetchAllPaged(() =>
+      supabase
+        .from('registrants')
+        .select('id, full_name, category, church_affiliation, contact_phone, number_of_members, registered_by, registered_via, created_at')
+        .eq('registered_via', 'usher')
+        .order('created_at', { ascending: false })
+    ),
   ]);
 
   const usherIds = new Set(cachedUshers.map((u) => u.id));
@@ -524,7 +542,7 @@ function openUsherRecordsModal(usherId) {
                   const pax = Math.max(1, Number(l.details?.pax ?? (adults + children)));
                   const church = l.registrants?.church_affiliation || l.details?.church || l.details?.phone || 'General Fellowship';
                   const time = l.created_at;
-                  seenLogKeys.add(`${l.registrant_id || ''}_${name}_${pax}`);
+                  seenLogKeys.add(`${l.registrant_id || ''}_${name}_${pax}_${(time || '').slice(0, 16)}`);
                   records.push({
                     type: l.action === 'new_registration' ? 'Walk-in Reg' : 'Check-in',
                     isWalkin: l.action === 'new_registration',
@@ -537,14 +555,14 @@ function openUsherRecordsModal(usherId) {
                   });
                 });
 
-              cachedCheckIns
+                cachedCheckIns
                 .filter((ci) => ci.checked_in_by === u.id)
                 .forEach((ci) => {
                   const name = ci.registrants?.full_name || 'Door Attendee / Group';
                   const adults = Math.max(0, Number(ci.adults ?? 0));
                   const children = Math.max(0, Number(ci.children ?? 0));
                   const pax = Math.max(1, adults + children);
-                  const key = `${ci.registrant_id || ''}_${name}_${pax}`;
+                  const key = `${ci.registrant_id || ''}_${name}_${pax}_${(ci.checked_in_at || '').slice(0, 16)}`;
                   if (!seenLogKeys.has(key)) {
                     records.push({
                       type: 'Check-in',
@@ -762,6 +780,7 @@ async function handleCreate(e) {
     submitBtn.innerHTML = '<span class="spin-animation"><i class="bi bi-arrow-repeat"></i></span> Creating Usher…';
   }
 
+  try {
   const usherEmail = `${cleanUsername}@usher.conference.com`;
   let createdUserId = null;
   let success = false;
@@ -927,10 +946,11 @@ async function handleCreate(e) {
   } else {
     showToast(`Could not create usher: ${errorMsg || 'Please run SQL migration 016 in Supabase.'}`, 'error');
   }
-
-  if (submitBtn) {
-    submitBtn.disabled = false;
-    submitBtn.innerHTML = '<i class="bi bi-person-check-fill"></i> <span>Create Usher Account</span>';
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = '<i class="bi bi-person-check-fill"></i> <span>Create Usher Account</span>';
+    }
   }
 }
 

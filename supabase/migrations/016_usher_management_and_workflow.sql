@@ -35,16 +35,17 @@ alter table public.usher_activity_log
   add constraint usher_activity_log_usher_id_fkey
   foreign key (usher_id) references auth.users(id) on delete set null;
 
--- 3. Usher RLS policies for door station feed & undo mistake
+-- 3. Usher activity log policy + admin-only check-in deletion (ushers cannot undo check-ins)
 drop policy if exists "Ushers can view own activity" on public.usher_activity_log;
 create policy "Ushers can view own activity"
   on public.usher_activity_log for select
   using (usher_id = auth.uid() or public.is_admin());
 
 drop policy if exists "Ushers and admins can undo check-ins" on public.check_ins;
-create policy "Ushers and admins can undo check-ins"
+drop policy if exists "Admins can delete check-ins" on public.check_ins;
+create policy "Admins can delete check-ins"
   on public.check_ins for delete
-  using (public.is_usher_or_admin());
+  using (public.is_admin());
 
 -- 4. Direct SQL Usher Account Creation (bypasses email confirmation & SMTP rate limits)
 create or replace function public.admin_create_usher_account(

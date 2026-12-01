@@ -239,11 +239,6 @@ async function loadSettings() {
 async function handleSave(e) {
   if (e) e.preventDefault();
   const submitBtn = document.getElementById('gw-save-btn');
-  if (submitBtn) {
-    submitBtn.disabled = true;
-    submitBtn.innerHTML = '<span class="spin-animation"><i class="bi bi-arrow-repeat"></i></span> Saving &amp; Activating…';
-  }
-
   const provider = document.getElementById('gw-provider')?.value || 'mnotify';
   const senderId = document.getElementById('gw-sender')?.value.trim() || 'CONFERENCE';
   const apiKey = document.getElementById('gw-key')?.value.trim() || '';
@@ -252,11 +247,12 @@ async function handleSave(e) {
 
   if (!apiKey) {
     showToast('Please enter your API Key.', 'error');
-    if (submitBtn) {
-      submitBtn.disabled = false;
-      submitBtn.innerHTML = '<i class="bi bi-shield-check"></i> <span>Save &amp; Activate Gateway</span>';
-    }
     return;
+  }
+
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = '<span class="spin-animation"><i class="bi bi-arrow-repeat"></i></span> Saving &amp; Activating…';
   }
 
   // Preserve the real provider name in endpoint_url so DB constraint fallbacks never lose provider identity
@@ -273,24 +269,24 @@ async function handleSave(e) {
     is_active: true,
   };
 
-  // 1. Save locally for instant client-side dispatch fallback
-  saveLocalGatewayConfig(configObj);
-
-  // 2. Save to Supabase database (with Edge Function encryption fallback)
-  let savedInDb = false;
   try {
-    const { error: fnError } = await supabase.functions.invoke('save-gateway-settings', {
-      body: configObj,
-    });
-    if (!fnError) {
-      savedInDb = true;
-    }
-  } catch (fnErr) {
-    console.warn('Edge Function save-gateway-settings failed, persisting directly to table:', fnErr);
-  }
+    // 1. Save locally for instant client-side dispatch fallback
+    saveLocalGatewayConfig(configObj);
 
-  if (!savedInDb) {
+    // 2. Save to Supabase database (with Edge Function encryption fallback)
+    let savedInDb = false;
     try {
+      const { error: fnError } = await supabase.functions.invoke('save-gateway-settings', {
+        body: configObj,
+      });
+      if (!fnError) {
+        savedInDb = true;
+      }
+    } catch (fnErr) {
+      console.warn('Edge Function save-gateway-settings failed, persisting directly to table:', fnErr);
+    }
+
+    if (!savedInDb) {
       const { data: userRes } = await supabase.auth.getUser();
       const userId = userRes?.user?.id || null;
 
@@ -330,27 +326,32 @@ async function handleSave(e) {
         payload.provider = 'custom';
         payload.endpoint_url = `provider:${provider}`;
         if (existing?.id) {
-          await supabase.from('sms_gateway_settings').update(payload).eq('id', existing.id);
+          dbRes = await supabase.from('sms_gateway_settings').update(payload).eq('id', existing.id);
         } else {
-          await supabase.from('sms_gateway_settings').insert(payload);
+          dbRes = await supabase.from('sms_gateway_settings').insert(payload);
         }
       }
-      savedInDb = true;
-    } catch (dbErr) {
-      console.warn('Direct database insert into sms_gateway_settings failed:', dbErr);
+      if (dbRes?.error) {
+        console.warn('Direct database save note:', dbRes.error);
+      } else {
+        savedInDb = true;
+      }
+    }
+
+    // Sync to public conference_settings immediately
+    await syncGatewayToPublicSettings(configObj).catch(() => {});
+
+    showToast(`SMS Gateway (${provider.toUpperCase()}) saved and activated!`, 'success');
+    await loadSettings();
+  } catch (err) {
+    console.warn('Gateway save encountered an error:', err);
+    showToast(`Could not save gateway settings: ${err.message || 'Check database permissions.'}`, 'error');
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = '<i class="bi bi-shield-check"></i> <span>Save &amp; Activate Gateway</span>';
     }
   }
-
-  // Sync to public conference_settings immediately
-  syncGatewayToPublicSettings(activeConfig).catch(() => {});
-
-  if (submitBtn) {
-    submitBtn.disabled = false;
-    submitBtn.innerHTML = '<i class="bi bi-shield-check"></i> <span>Save &amp; Activate Gateway</span>';
-  }
-
-  showToast(`SMS Gateway (${provider.toUpperCase()}) saved and activated!`, 'success');
-  await loadSettings();
 }
 
 async function handleTest() {

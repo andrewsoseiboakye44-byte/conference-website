@@ -461,3 +461,60 @@
   gap: 8px;
   flex-shrink: 0;
 }
+
+.usher-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Category Tabs in Task 2 Walk-In Registration */
+.tabs {
+  display: flex;
+  gap: 6px;
+  background: #F1F5F9;
+  padding: 5px;
+  border-radius: 12px;
+  border: 1px solid #E2E8F0;
+}
+
+.tab {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: #64748B;
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.tab:hover {
+  color: #0F172A;
+}
+
+.tab--active {
+  background: #FFFFFF;
+  color: #2563EB;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+.reg-form__group[hidden] {
+  display: none !important;
+}
+
+.adults-preset:hover,
+.children-preset:hover {
+  background: #EFF6FF;
+  border-color: #93C5FD !important;
+  color: #1D4ED8;
+}
