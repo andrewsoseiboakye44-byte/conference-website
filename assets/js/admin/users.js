@@ -4,7 +4,8 @@
 // - Admin-viewable saved credentials & 1-click copy for forgotten passwords
 // - Generate / reset password modal
 // - Delete & Enable/Disable usher accounts
-// - Per-usher attendance records modal & event-wide summarized dashboard
+// - Strictly isolates usher analytics/counts to usher door station actions
+//   (never counts public SMS/link or admin manual registrations as usher data)
 // ============================================================
 
 import { supabase, SUPABASE_URL, SUPABASE_ANON_KEY } from '../config.js';
@@ -56,7 +57,10 @@ export async function refreshUsersWorkspace() {
   populateAuditUsherFilter();
   renderUsherActivityLog();
   try {
-    cachedUsersDailySummary = await fetchDailyAttendanceSummary(cachedCheckIns);
+    // Strictly pass usher-recorded check-ins only (exclude admin manual & public SMS/link registrations)
+    const usherIds = new Set(cachedUshers.map((u) => u.id));
+    const usherOnlyCheckIns = cachedCheckIns.filter((ci) => ci.checked_in_by && usherIds.has(ci.checked_in_by));
+    cachedUsersDailySummary = await fetchDailyAttendanceSummary(usherOnlyCheckIns);
     renderDailyAttendanceTable(document.getElementById('users-daily-tbody'), cachedUsersDailySummary);
   } catch (err) {
     console.warn('Could not load daily summary inside users view:', err);
@@ -69,7 +73,6 @@ function bindUserFormAndModals() {
     form.dataset.bound = 'true';
     form.addEventListener('submit', handleCreate);
 
-    // Default initial input visibility toggle
     form.querySelectorAll('.toggle-visibility').forEach((btn) => {
       btn.addEventListener('click', () => {
         const input = document.getElementById(btn.dataset.target);
@@ -183,11 +186,10 @@ function bindUserFormAndModals() {
 }
 
 // -------------------------------------------------------------
-// Fetch Ushers + Combined Event Records
+// Fetch Ushers + Usher-Only Event Records
 // -------------------------------------------------------------
 
 async function fetchAllUsherData() {
-  // 1. Fetch usher profiles (gracefully handle before/after migration 016)
   let profilesRes = await supabase
     .from('profiles')
     .select('id, username, is_active, access_passcode, created_at')
@@ -207,7 +209,6 @@ async function fetchAllUsherData() {
 
   cachedUshers = profilesRes.data || [];
 
-  // 2. Fetch check-ins, activity logs, and usher walk-in registrations in parallel
   const [checkInsRes, logsRes, walkInsRes] = await Promise.all([
     supabase
       .from('check_ins')
@@ -227,9 +228,14 @@ async function fetchAllUsherData() {
       .limit(1000),
   ]);
 
-  cachedCheckIns = checkInsRes.data || [];
-  cachedActivityLogs = logsRes.data || [];
-  cachedUsherRegistrants = walkInsRes.data || [];
+  const usherIds = new Set(cachedUshers.map((u) => u.id));
+  cachedCheckIns = (checkInsRes.data || []).filter((ci) => ci.checked_in_by && usherIds.has(ci.checked_in_by));
+  cachedActivityLogs = (logsRes.data || []).filter(
+    (l) => (l.usher_id && usherIds.has(l.usher_id)) || Boolean(l.details?.usher_username)
+  );
+  cachedUsherRegistrants = (walkInsRes.data || []).filter(
+    (r) => r.registered_by && usherIds.has(r.registered_by)
+  );
 }
 
 function getUsherStatsMap() {
@@ -291,29 +297,26 @@ function renderEventSummaryCards() {
   let totalEventHeadcount = 0;
   let totalCheckInEntries = 0;
 
-  if (cachedCheckIns.length > 0) {
-    const usherActivityRegIds = new Set(
-      cachedActivityLogs.filter((l) => l.registrant_id).map((l) => l.registrant_id)
-    );
-    cachedCheckIns.forEach((ci) => {
-      const byUsher =
-        (ci.checked_in_by && usherIds.has(ci.checked_in_by)) ||
-        (ci.registrant_id && usherActivityRegIds.has(ci.registrant_id));
+  // Strictly count check-ins recorded by usher accounts from the usher station only
+  // (Never include public SMS/link registrations or admin manual registrations)
+  const usherOnlyCheckIns = cachedCheckIns.filter((ci) => ci.checked_in_by && usherIds.has(ci.checked_in_by));
 
-      if (byUsher || cachedActivityLogs.length === 0) {
-        const a = Math.max(0, Number(ci.adults ?? 0));
-        const c = Math.max(0, Number(ci.children ?? 0));
-        totalAdults += a;
-        totalChildren += c;
-        totalEventHeadcount += a + c;
-        totalCheckInEntries += 1;
-      }
-    });
-  }
+  usherOnlyCheckIns.forEach((ci) => {
+    const a = Math.max(0, Number(ci.adults ?? 0));
+    const c = Math.max(0, Number(ci.children ?? 0));
+    totalAdults += a;
+    totalChildren += c;
+    totalEventHeadcount += a + c;
+    totalCheckInEntries += 1;
+  });
 
-  const activityCheckIns = cachedActivityLogs.filter((l) => l.action === 'check_in' || l.action === 'new_registration');
-  if (totalCheckInEntries === 0 && activityCheckIns.length > 0) {
-    activityCheckIns.forEach((l) => {
+  // Fallback for historical deleted ushers whose usher_activity_log still carries usher_username
+  const usherCheckInLogs = cachedActivityLogs.filter(
+    (l) => (l.action === 'check_in' || l.action === 'new_registration') &&
+      ((l.usher_id && usherIds.has(l.usher_id)) || l.details?.usher_username)
+  );
+  if (usherOnlyCheckIns.length === 0 && usherCheckInLogs.length > 0) {
+    usherCheckInLogs.forEach((l) => {
       const a = Number(l.details?.adults ?? l.details?.pax ?? 1);
       const c = Number(l.details?.children ?? 0);
       totalAdults += a;
@@ -323,10 +326,7 @@ function renderEventSummaryCards() {
     });
   }
 
-  const totalWalkIns = Math.max(
-    cachedUsherRegistrants.length,
-    cachedActivityLogs.filter((l) => l.action === 'new_registration').length
-  );
+  const totalWalkIns = cachedUsherRegistrants.length;
 
   const elAccounts = document.getElementById('usher-sum-accounts');
   if (elAccounts) elAccounts.textContent = totalAccounts.toLocaleString();
@@ -359,7 +359,7 @@ function renderUshersTable() {
   const statsMap = getUsherStatsMap();
 
   tbody.innerHTML = cachedUshers.map((u) => {
-    const s = statsMap.get(u.id) || { headcount: 0, checkins: 0, walkins: 0 };
+    const s = statsMap.get(u.id) || { adults: 0, children: 0, headcount: 0, checkins: 0, walkins: 0 };
     const savedPass = u.access_passcode || '';
     const maskedPass = savedPass ? '•'.repeat(Math.min(10, savedPass.length)) : '';
 
@@ -427,7 +427,6 @@ function renderUshersTable() {
     `;
   }).join('');
 
-  // Bind eye reveal buttons
   tbody.querySelectorAll('.toggle-saved-pass-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const codeEl = btn.parentElement?.querySelector('.usher-saved-pass-code');
@@ -440,29 +439,24 @@ function renderUshersTable() {
     });
   });
 
-  // Bind copy credential buttons
   tbody.querySelectorAll('.copy-row-creds-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       copyCredentialsText(btn.dataset.username, btn.dataset.pass);
     });
   });
 
-  // Bind View Data buttons
   tbody.querySelectorAll('[data-view-usher]').forEach((btn) => {
     btn.addEventListener('click', () => openUsherRecordsModal(btn.dataset.viewUsher));
   });
 
-  // Bind Password Modal buttons
   tbody.querySelectorAll('[data-reset]').forEach((btn) => {
     btn.addEventListener('click', () => openPasswordModal(btn.dataset.reset, btn.dataset.username));
   });
 
-  // Bind Enable/Disable buttons
   tbody.querySelectorAll('[data-toggle]').forEach((btn) => {
     btn.addEventListener('click', () => toggleActive(btn.dataset.toggle, btn.dataset.active === 'true'));
   });
 
-  // Bind Delete buttons
   tbody.querySelectorAll('[data-delete]').forEach((btn) => {
     btn.addEventListener('click', () => deleteUsher(btn.dataset.delete, btn.dataset.username));
   });
@@ -510,7 +504,7 @@ function openUsherRecordsModal(usherId) {
     `;
   }
 
-  // Merge check-ins and activity logs belonging to this usher
+  // Merge check-ins and activity logs belonging strictly to this usher
   const records = [];
   const seenLogKeys = new Set();
 
@@ -628,7 +622,6 @@ async function handleSaveNewPassword() {
 
   let resetSuccess = false;
 
-  // 1. Try Database Admin RPC (updates auth.users encrypted_password + profiles.access_passcode)
   try {
     const { data, error } = await supabase.rpc('admin_reset_usher_password', {
       p_user_id: id,
@@ -639,7 +632,6 @@ async function handleSaveNewPassword() {
     }
   } catch {}
 
-  // 2. Try Edge Function fallback
   if (!resetSuccess) {
     try {
       const { data, error } = await supabase.functions.invoke('reset-usher-password', {
@@ -651,7 +643,6 @@ async function handleSaveNewPassword() {
     } catch {}
   }
 
-  // 3. Try Vercel Serverless Function fallback
   if (!resetSuccess) {
     try {
       const { data: sessionData } = await supabase.auth.getSession();
@@ -672,7 +663,6 @@ async function handleSaveNewPassword() {
   }
 
   if (resetSuccess) {
-    // Ensure saved passcode column is synced too
     if (hasPasscodeColumn) {
       await supabase.from('profiles').update({ access_passcode: newPassword }).eq('id', id).catch(() => {});
     }
@@ -747,7 +737,6 @@ async function handleCreate(e) {
     return;
   }
 
-  // Check if username already exists in profiles
   try {
     const { data: existing } = await supabase
       .from('profiles')
@@ -772,9 +761,6 @@ async function handleCreate(e) {
   let alreadyExistsInAuth = false;
   let errorMsg = null;
 
-  // -------------------------------------------------------------
-  // Tier 0 (Primary): Direct SQL RPC Creation (Zero emails, zero rate limits)
-  // -------------------------------------------------------------
   try {
     const { data: rpcData, error: rpcErr } = await supabase.rpc('admin_create_usher_account', {
       p_username: cleanUsername,
@@ -788,16 +774,11 @@ async function handleCreate(e) {
         errorMsg = rpcData.error;
       }
     }
-  } catch {
-    // Migration 016 not applied yet; fall through to API / client signup
-  }
+  } catch {}
 
   const { data: sessionData } = await supabase.auth.getSession();
   const adminToken = sessionData?.session?.access_token || '';
 
-  // -------------------------------------------------------------
-  // Tier 1: Supabase Edge Function create-usher
-  // -------------------------------------------------------------
   if (!success && !errorMsg) {
     try {
       const fnRes = await supabase.functions.invoke('create-usher', {
@@ -809,9 +790,6 @@ async function handleCreate(e) {
     } catch {}
   }
 
-  // -------------------------------------------------------------
-  // Tier 2: Serverless API / PHP Proxy
-  // -------------------------------------------------------------
   if (!success && !errorMsg) {
     const proxyCandidates = [
       '/api/create-usher',
@@ -865,9 +843,6 @@ async function handleCreate(e) {
     }
   }
 
-  // -------------------------------------------------------------
-  // Tier 3: Isolated Client SignUp Fallback
-  // -------------------------------------------------------------
   if (!success && !alreadyExistsInAuth && !errorMsg) {
     try {
       const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
@@ -900,9 +875,6 @@ async function handleCreate(e) {
     }
   }
 
-  // -------------------------------------------------------------
-  // Tier 4: Recover orphan auth user (if already exists without profile)
-  // -------------------------------------------------------------
   if (!success && alreadyExistsInAuth) {
     try {
       const { data: recData, error: recError } = await supabase.rpc('admin_recover_orphan_usher', {
@@ -1031,7 +1003,7 @@ function renderUsherActivityLog() {
 
   const usherNameById = new Map(cachedUshers.map((u) => [u.id, u.username]));
 
-  let filtered = cachedActivityLogs.filter((log) => {
+  const filtered = cachedActivityLogs.filter((log) => {
     if (filterUsherId) {
       const selectedUsername = usherNameById.get(filterUsherId);
       const matchesId = log.usher_id === filterUsherId;
@@ -1042,7 +1014,6 @@ function renderUsherActivityLog() {
     return true;
   });
 
-  // Update filtered summary pill
   let totalPax = 0;
   filtered.forEach((l) => {
     if (l.action !== 'login') {

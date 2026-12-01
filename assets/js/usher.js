@@ -198,14 +198,16 @@ async function loadConferenceDates() {
 async function refreshTodayCount() {
   const counterEl = document.getElementById('checked-in-count');
   const breakdownEl = document.getElementById('checked-in-breakdown');
-  if (!counterEl) return;
+  if (!counterEl || !currentProfile?.id) return;
 
   try {
     const { start, end } = getDayBoundsIso(selectedSessionDate);
 
+    // Strictly count only attendance recorded by THIS usher from the usher station
     const { data, error } = await supabase
       .from('check_ins')
       .select('adults, children')
+      .eq('checked_in_by', currentProfile.id)
       .gte('checked_in_at', start)
       .lte('checked_in_at', end);
 
@@ -213,6 +215,7 @@ async function refreshTodayCount() {
       const { count } = await supabase
         .from('check_ins')
         .select('id', { count: 'exact', head: true })
+        .eq('checked_in_by', currentProfile.id)
         .gte('checked_in_at', start)
         .lte('checked_in_at', end);
       counterEl.textContent = count ?? 0;
@@ -239,31 +242,34 @@ async function refreshTodayCount() {
 
 async function loadRecentDoorEntries() {
   const listEl = document.getElementById('recent-door-entries-list');
-  if (!listEl) return;
+  if (!listEl || !currentProfile?.id) return;
 
   try {
     const { start, end } = getDayBoundsIso(selectedSessionDate);
 
+    // Strictly fetch door attendance recorded by this usher on the usher page
     const [{ data: checkIns, error }, { data: actLogs }] = await Promise.all([
       supabase
         .from('check_ins')
         .select('id, registrant_id, adults, children, sex, checked_in_at, registrants(full_name, church_affiliation, category)')
+        .eq('checked_in_by', currentProfile.id)
         .gte('checked_in_at', start)
         .lte('checked_in_at', end)
         .order('checked_in_at', { ascending: false })
-        .limit(10),
+        .limit(15),
       supabase
         .from('usher_activity_log')
         .select('registrant_id, action, details, created_at')
+        .eq('usher_id', currentProfile.id)
         .in('action', ['check_in', 'new_registration'])
         .order('created_at', { ascending: false })
-        .limit(20),
+        .limit(30),
     ]);
 
     if (error) throw error;
 
     if (!checkIns || checkIns.length === 0) {
-      listEl.innerHTML = '<p style="margin: 0; color: #94A3B8; font-size: 0.88rem; text-align: center; padding: 14px;">No door check-ins recorded for this date yet.</p>';
+      listEl.innerHTML = '<p style="margin: 0; color: #94A3B8; font-size: 0.88rem; text-align: center; padding: 14px;">No door check-ins recorded by this usher station for this date yet.</p>';
       return;
     }
 
@@ -277,8 +283,12 @@ async function loadRecentDoorEntries() {
       }
     });
 
+    let unlinkedIdx = 0;
     listEl.innerHTML = checkIns.map((ci) => {
-      const matchedLog = ci.registrant_id ? logByRegId.get(ci.registrant_id) : null;
+      let matchedLog = ci.registrant_id ? logByRegId.get(ci.registrant_id) : null;
+      if (!matchedLog && !ci.registrant_id && unlinkedIdx < unlinkedLogs.length) {
+        matchedLog = unlinkedLogs[unlinkedIdx++];
+      }
       const adults = Math.max(0, Number(ci.adults ?? 0));
       const children = Math.max(0, Number(ci.children ?? 0));
       const pax = Math.max(1, adults + children);

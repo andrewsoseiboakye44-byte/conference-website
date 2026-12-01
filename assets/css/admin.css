@@ -1670,6 +1670,7 @@
 
   /* 2. Metadata Rows */
   #registrants-table .reg-cell-category,
+  #registrants-table .reg-cell-church,
   #registrants-table .reg-cell-phone,
   #registrants-table .reg-cell-location,
   #registrants-table .reg-cell-invited,
@@ -1687,6 +1688,7 @@
   }
 
   #registrants-table .reg-cell-category::before,
+  #registrants-table .reg-cell-church::before,
   #registrants-table .reg-cell-phone::before,
   #registrants-table .reg-cell-location::before,
   #registrants-table .reg-cell-invited::before,

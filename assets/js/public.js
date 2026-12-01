@@ -946,6 +946,9 @@ async function handleSubmit(e) {
     payload.church_affiliation = getField('church_affiliation')?.value.trim() || null;
     payload.is_first_time = getField('is_first_time')?.checked ?? false;
   } else {
+    if (currentCategory === 'church') {
+      payload.church_affiliation = fullName;
+    }
     payload.number_of_members = Number(getField('number_of_members')?.value) || 1;
   }
 
@@ -1017,6 +1020,9 @@ async function handleSubmit(e) {
 
   const passLocation = document.getElementById('pass-attendee-location');
   if (passLocation) passLocation.textContent = payload.location || 'Not specified';
+
+  const passChurch = document.getElementById('pass-attendee-church');
+  if (passChurch) passChurch.textContent = payload.church_affiliation || 'Not specified';
 
   // Smooth transition to confirmation pass
   form.hidden = true;

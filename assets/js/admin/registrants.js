@@ -69,8 +69,8 @@ function buildQuery() {
       const hasDigits = /\d/.test(sanitized);
       const phone = hasDigits ? formatPhoneNumber(sanitized) : null;
       const orFilter = phone
-        ? `full_name.ilike.%${sanitized}%,contact_phone.ilike.%${phone}%`
-        : `full_name.ilike.%${sanitized}%`;
+        ? `full_name.ilike.%${sanitized}%,church_affiliation.ilike.%${sanitized}%,contact_phone.ilike.%${phone}%`
+        : `full_name.ilike.%${sanitized}%,church_affiliation.ilike.%${sanitized}%`;
       query = query.or(orFilter);
     }
   }
@@ -86,18 +86,20 @@ async function loadTable() {
   const tbody = document.getElementById('registrants-tbody');
 
   if (error || !data) {
-    tbody.innerHTML = '<tr><td colspan="8">Could not load registrants.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9">Could not load registrants.</td></tr>';
     return;
   }
   if (data.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="8">No registrants match these filters.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9">No registrants match these filters.</td></tr>';
     return;
   }
 
   cachedRegistrants.clear();
   data.forEach((r) => cachedRegistrants.set(r.id, r));
 
-  tbody.innerHTML = data.map((r) => `
+  tbody.innerHTML = data.map((r) => {
+    const churchName = r.church_affiliation || (r.category === 'church' ? r.full_name : '—');
+    return `
     <tr data-id="${r.id}" class="registrant-row">
       <td class="reg-cell-name" data-label="Attendee Name">
         <div class="reg-name-wrapper">
@@ -111,6 +113,7 @@ async function loadTable() {
         </div>
       </td>
       <td class="reg-cell-category" data-label="Category"><span class="badge" style="text-transform: capitalize;">${escapeHtml(r.category)}</span></td>
+      <td class="reg-cell-church" data-label="Church">${escapeHtml(churchName)}</td>
       <td class="reg-cell-phone" data-label="Phone"><a href="tel:${escapeHtml(r.contact_phone)}" style="color: inherit; text-decoration: none; font-family: monospace;">${escapeHtml(r.contact_phone)}</a></td>
       <td class="reg-cell-location" data-label="Location">${escapeHtml(r.location ?? '—')}</td>
       <td class="reg-cell-invited" data-label="Invited By">${escapeHtml(r.invited_by ?? '—')}</td>
@@ -133,7 +136,8 @@ async function loadTable() {
         </div>
       </td>
     </tr>
-  `).join('');
+  `;
+  }).join('');
 
   tbody.querySelectorAll('.toggle-checkin').forEach((btn) => {
     btn.addEventListener('click', () => toggleCheckin(btn.dataset.id, btn.dataset.checked === 'true'));
@@ -189,7 +193,7 @@ function showRegistrantDetails(id) {
 
       <div style="background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; padding: 10px 12px;">
         <span style="font-size: 0.75rem; text-transform: uppercase; font-weight: 700; color: #64748B; display: block; margin-bottom: 2px;">Church Affiliation</span>
-        <strong style="font-size: 0.95rem; color: #0F172A;">${escapeHtml(r.church_affiliation || 'None / Not stated')}</strong>
+        <strong style="font-size: 0.95rem; color: #0F172A;">${escapeHtml(r.church_affiliation || (r.category === 'church' ? r.full_name : 'None / Not stated'))}</strong>
       </div>
 
       <div style="background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; padding: 10px 12px;">
@@ -394,6 +398,9 @@ async function handleManualRegister(e) {
       payload.church_affiliation = getField('church_affiliation')?.value.trim() || null;
       payload.is_first_time = getField('is_first_time')?.checked ?? false;
     } else {
+      if (manualCategory === 'church') {
+        payload.church_affiliation = fullName;
+      }
       payload.number_of_members = paxCount;
     }
 

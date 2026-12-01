@@ -12,11 +12,11 @@ import '../utils.js';
 import { initDashboard } from './dashboard.js?v=4.0';
 import { initConferenceInfo } from './conference-info.js';
 import { initSpeakers } from './speakers.js';
-import { initRegistrants } from './registrants.js?v=3.3';
+import { initRegistrants } from './registrants.js?v=4.1';
 import { initInvite, initContactsDirectory, loadContactsDirectory, loadBatches } from './invite.js?v=3.8';
 import { initCampaigns, refreshCampaignView } from './campaigns.js?v=3.8';
 import { initGateway } from './gateway.js';
-import { initUsers, refreshUsersWorkspace } from './users.js?v=4.0';
+import { initUsers, refreshUsersWorkspace } from './users.js?v=4.1';
 
 const moduleInitializers = {
   dashboard: initDashboard,
