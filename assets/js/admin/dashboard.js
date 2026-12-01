@@ -5,7 +5,7 @@
 // ============================================================
 
 import { supabase } from '../config.js';
-import { formatTime, escapeHtml } from '../utils.js';
+import { formatDate, formatTime, escapeHtml } from '../utils.js';
 import { getActiveGateway } from '../sms.js';
 import { syncGatewayToPublicSettings } from './gateway.js';
 import {
@@ -216,50 +216,96 @@ async function refreshActivity(showSkeletons = false) {
 
   try {
     const usherIds = await fetchUsherAccountIds();
-    const { data, error } = usherIds.length > 0
-      ? await supabase
-          .from('check_ins')
-          .select('id, adults, children, sex, checked_in_by, checked_in_at, registrants(full_name)')
-          .in('checked_in_by', usherIds)
-          .order('checked_in_at', { ascending: false })
-          .limit(6)
-      : { data: [], error: null };
 
-    if (error || !data || data.length === 0) {
+    const [regRes, checkInRes] = await Promise.all([
+      supabase
+        .from('registrants')
+        .select('id, full_name, category, church_affiliation, location, number_of_members, registered_via, created_at')
+        .order('created_at', { ascending: false })
+        .limit(25),
+      usherIds.length > 0
+        ? supabase
+            .from('check_ins')
+            .select('id, adults, children, sex, checked_in_by, checked_in_at, registrants(full_name)')
+            .in('checked_in_by', usherIds)
+            .order('checked_in_at', { ascending: false })
+            .limit(12)
+        : Promise.resolve({ data: [], error: null }),
+    ]);
+
+    const feedItems = [];
+
+    if (!regRes.error && Array.isArray(regRes.data)) {
+      regRes.data.forEach((r) => {
+        const churchName = r.church_affiliation || (r.category === 'church' ? r.full_name : '');
+        const pax = Math.max(1, Number(r.number_of_members) || 1);
+        const viaLabel = r.registered_via ? `via ${r.registered_via}` : 'Registered';
+        const detailParts = [
+          `Registered ${viaLabel}`,
+          churchName || r.location || null,
+          pax > 1 ? `${pax} members` : null,
+        ].filter(Boolean);
+
+        feedItems.push({
+          kind: 'registration',
+          name: r.full_name || 'Attendee',
+          subtitle: detailParts.join(' · '),
+          timestamp: r.created_at,
+        });
+      });
+    }
+
+    if (!checkInRes.error && Array.isArray(checkInRes.data)) {
+      checkInRes.data.forEach((c) => {
+        const adults = Math.max(0, Number(c.adults ?? 0));
+        const children = Math.max(0, Number(c.children ?? 0));
+        const totalPax = adults + children;
+        const sexLabel = c.sex && c.sex !== 'group' ? ` · ${c.sex.toUpperCase()}` : '';
+        feedItems.push({
+          kind: 'checkin',
+          name: c.registrants?.full_name || 'Walk-in / Direct Check-in',
+          subtitle: `Checked in · ${totalPax} (${adults}A · ${children}C)${sexLabel}`,
+          timestamp: c.checked_in_at,
+        });
+      });
+    }
+
+    feedItems.sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
+
+    if (feedItems.length === 0) {
       container.innerHTML = `
         <div style="text-align: center; padding: 28px 16px; color: #94A3B8;">
           <i class="bi bi-inbox" style="font-size: 2rem; display: block; margin-bottom: 8px; opacity: 0.6;"></i>
-          <p style="margin: 0; font-size: 0.9rem; font-weight: 500;">No usher check-ins recorded yet.</p>
+          <p style="margin: 0; font-size: 0.9rem; font-weight: 500;">No registrations or door check-ins recorded yet.</p>
         </div>
       `;
       return;
     }
 
-    container.innerHTML = data.map((c) => {
-      const name = c.registrants?.full_name || 'Walk-in / Direct Check-in';
-      const adults = Math.max(0, Number(c.adults ?? 0));
-      const children = Math.max(0, Number(c.children ?? 0));
-      const totalPax = adults + children;
-      const paxText = `${totalPax} (${adults}A · ${children}C)`;
-      const sexLabel = c.sex && c.sex !== 'group' ? c.sex.toUpperCase() : '';
+    container.innerHTML = feedItems.slice(0, 20).map((item) => {
+      const isCheckin = item.kind === 'checkin';
+      const iconBg = isCheckin ? '#ECFDF5' : '#EFF6FF';
+      const iconColor = isCheckin ? '#10B981' : '#2563EB';
+      const iconClass = isCheckin ? 'bi-check-lg' : 'bi-person-plus-fill';
+      const timeText = item.timestamp ? `${formatDate(item.timestamp)} · ${formatTime(item.timestamp)}` : '—';
 
       return `
         <div class="activity-item">
           <div style="display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1;">
-            <div style="width: 32px; height: 32px; border-radius: 8px; background: #ECFDF5; color: #10B981; display: flex; align-items: center; justify-content: center; font-size: 0.9rem; flex-shrink: 0;">
-              <i class="bi bi-check-lg"></i>
+            <div style="width: 32px; height: 32px; border-radius: 8px; background: ${iconBg}; color: ${iconColor}; display: flex; align-items: center; justify-content: center; font-size: 0.9rem; flex-shrink: 0;">
+              <i class="bi ${iconClass}"></i>
             </div>
             <div style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
               <div style="font-weight: 600; color: #0F172A; font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                ${escapeHtml(name)}
+                ${escapeHtml(item.name)}
               </div>
-              <div style="font-size: 0.78rem; color: #64748B;">
-                ${paxText}${sexLabel ? ` · ${sexLabel}` : ''}
+              <div style="font-size: 0.78rem; color: #64748B; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                ${escapeHtml(item.subtitle)}
               </div>
             </div>
           </div>
           <span class="activity-item__time" style="flex-shrink: 0; margin-left: 8px;">
-            ${escapeHtml(formatTime(c.checked_in_at))}
+            ${escapeHtml(timeText)}
           </span>
         </div>
       `;

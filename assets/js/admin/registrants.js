@@ -144,12 +144,28 @@ function getInitials(name) {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-async function refreshRegistrantsSummaryStats() {
-  try {
+async function fetchAllRegistrantsSummaryRows() {
+  const PAGE_SIZE = 1000;
+  let all = [];
+  let from = 0;
+  while (true) {
     const { data, error } = await supabase
       .from('registrants')
-      .select('is_checked_in, is_first_time, number_of_members, category');
-    if (error || !Array.isArray(data)) return;
+      .select('is_checked_in, is_first_time, number_of_members, category')
+      .range(from, from + PAGE_SIZE - 1);
+    if (error) throw error;
+    const rows = data || [];
+    all = all.concat(rows);
+    if (rows.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+  return all;
+}
+
+async function refreshRegistrantsSummaryStats() {
+  try {
+    const data = await fetchAllRegistrantsSummaryRows();
+    if (!Array.isArray(data)) return;
 
     const total = data.length;
     const checkedIn = data.filter((r) => Boolean(r.is_checked_in)).length;
@@ -171,7 +187,7 @@ async function refreshRegistrantsSummaryStats() {
   }
 }
 
-function buildQuery() {
+function createFilteredRegistrantsQuery() {
   const search = document.getElementById('registrant-search').value.trim();
   const category = document.getElementById('filter-category').value;
   const checkedIn = document.getElementById('filter-checkin').value;
@@ -194,7 +210,24 @@ function buildQuery() {
   if (checkedIn) query = query.eq('is_checked_in', checkedIn === 'true');
   if (firstTime) query = query.eq('is_first_time', true);
 
-  return query.limit(500);
+  return query;
+}
+
+async function buildQuery() {
+  const PAGE_SIZE = 1000;
+  let all = [];
+  let from = 0;
+
+  while (true) {
+    const { data, error } = await createFilteredRegistrantsQuery().range(from, from + PAGE_SIZE - 1);
+    if (error) return { data: null, error };
+    const rows = data || [];
+    all = all.concat(rows);
+    if (rows.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  return { data: all, error: null };
 }
 
 async function loadTable() {
