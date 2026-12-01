@@ -51,8 +51,8 @@ async function init() {
     identityPill.style.display = 'inline-flex';
   }
 
-  // Record usher login activity once per browser session
-  if (!sessionStorage.getItem('usher_login_logged')) {
+  // Record usher login activity once per browser session (strictly for usher accounts)
+  if (currentProfile.role === 'usher' && !sessionStorage.getItem('usher_login_logged')) {
     sessionStorage.setItem('usher_login_logged', 'true');
     supabase.from('usher_activity_log').insert({
       usher_id: currentProfile.id,
@@ -195,19 +195,39 @@ async function loadConferenceDates() {
 // Live Headcount Attendance Counter & Station Activity Feed
 // -------------------------------------------------------------
 
+async function getEffectiveUsherFilterIds() {
+  if (!currentProfile?.id) return [];
+  if (currentProfile.role === 'usher') {
+    return [currentProfile.id];
+  }
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('id')
+    .eq('role', 'usher');
+  if (error || !Array.isArray(data)) return [];
+  return data.map((u) => u.id).filter(Boolean);
+}
+
 async function refreshTodayCount() {
   const counterEl = document.getElementById('checked-in-count');
   const breakdownEl = document.getElementById('checked-in-breakdown');
   if (!counterEl || !currentProfile?.id) return;
 
   try {
+    const usherIds = await getEffectiveUsherFilterIds();
+    if (usherIds.length === 0) {
+      counterEl.textContent = '0';
+      if (breakdownEl) breakdownEl.textContent = '0 Adults · 0 Children';
+      return;
+    }
+
     const { start, end } = getDayBoundsIso(selectedSessionDate);
 
-    // Strictly count only attendance recorded by THIS usher from the usher station
+    // Strictly count only attendance recorded by usher accounts from the usher station
     const { data, error } = await supabase
       .from('check_ins')
       .select('adults, children')
-      .eq('checked_in_by', currentProfile.id)
+      .in('checked_in_by', usherIds)
       .gte('checked_in_at', start)
       .lte('checked_in_at', end);
 
@@ -215,7 +235,7 @@ async function refreshTodayCount() {
       const { count } = await supabase
         .from('check_ins')
         .select('id', { count: 'exact', head: true })
-        .eq('checked_in_by', currentProfile.id)
+        .in('checked_in_by', usherIds)
         .gte('checked_in_at', start)
         .lte('checked_in_at', end);
       counterEl.textContent = count ?? 0;
@@ -241,18 +261,26 @@ async function refreshTodayCount() {
 }
 
 async function loadRecentDoorEntries() {
+  const cardEl = document.getElementById('recent-door-entries-card');
   const listEl = document.getElementById('recent-door-entries-list');
   if (!listEl || !currentProfile?.id) return;
 
   try {
+    const usherIds = await getEffectiveUsherFilterIds();
+    if (usherIds.length === 0) {
+      if (cardEl) cardEl.hidden = true;
+      listEl.innerHTML = '';
+      return;
+    }
+
     const { start, end } = getDayBoundsIso(selectedSessionDate);
 
-    // Strictly fetch door attendance recorded by this usher on the usher page
+    // Strictly fetch door attendance recorded by usher accounts on the usher page
     const [{ data: checkIns, error }, { data: actLogs }] = await Promise.all([
       supabase
         .from('check_ins')
         .select('id, registrant_id, adults, children, sex, checked_in_at, registrants(full_name, church_affiliation, category)')
-        .eq('checked_in_by', currentProfile.id)
+        .in('checked_in_by', usherIds)
         .gte('checked_in_at', start)
         .lte('checked_in_at', end)
         .order('checked_in_at', { ascending: false })
@@ -260,7 +288,7 @@ async function loadRecentDoorEntries() {
       supabase
         .from('usher_activity_log')
         .select('registrant_id, action, details, created_at')
-        .eq('usher_id', currentProfile.id)
+        .in('usher_id', usherIds)
         .in('action', ['check_in', 'new_registration'])
         .order('created_at', { ascending: false })
         .limit(30),
@@ -269,9 +297,12 @@ async function loadRecentDoorEntries() {
     if (error) throw error;
 
     if (!checkIns || checkIns.length === 0) {
-      listEl.innerHTML = '<p style="margin: 0; color: #94A3B8; font-size: 0.88rem; text-align: center; padding: 14px;">No door check-ins recorded by this usher station for this date yet.</p>';
+      if (cardEl) cardEl.hidden = true;
+      listEl.innerHTML = '';
       return;
     }
+
+    if (cardEl) cardEl.hidden = false;
 
     const logByRegId = new Map();
     const unlinkedLogs = [];
@@ -292,7 +323,7 @@ async function loadRecentDoorEntries() {
       const adults = Math.max(0, Number(ci.adults ?? 0));
       const children = Math.max(0, Number(ci.children ?? 0));
       const pax = Math.max(1, adults + children);
-      const name = ci.registrants?.full_name || matchedLog?.details?.names || 'Door Attendee / Group';
+      const name = ci.registrants?.full_name || matchedLog?.details?.names || matchedLog?.details?.full_name || 'Door Attendee / Group';
       const church = ci.registrants?.church_affiliation || matchedLog?.details?.church || ci.registrants?.category || 'General';
       const splitTag = `${adults}A · ${children}C`;
 
@@ -308,49 +339,13 @@ async function loadRecentDoorEntries() {
             <span class="badge" style="background: #DBEAFE; color: #1E40AF; font-weight: 800;" title="${adults} Adults, ${children} Children">
               ${pax} (${splitTag})
             </span>
-            <button type="button" class="btn btn--ghost btn--sm undo-checkin-btn" data-checkin-id="${ci.id}" data-reg-id="${ci.registrant_id || ''}" data-name="${escapeHtml(name)}" style="color: #DC2626; padding: 4px 8px; font-size: 0.78rem;" title="Undo this check-in entry">
-              <i class="bi bi-arrow-counterclockwise"></i> Undo
-            </button>
           </div>
         </div>
       `;
     }).join('');
-
-    listEl.querySelectorAll('.undo-checkin-btn').forEach((btn) => {
-      btn.addEventListener('click', () => handleUndoDoorEntry(btn.dataset.checkinId, btn.dataset.regId, btn.dataset.name));
-    });
   } catch (err) {
     console.warn('Could not load recent door entries:', err);
-  }
-}
-
-async function handleUndoDoorEntry(checkInId, registrantId, name) {
-  if (!confirm(`Undo check-in entry for "${name}"?`)) return;
-
-  try {
-    const { error } = await supabase.from('check_ins').delete().eq('id', checkInId);
-    if (error) throw error;
-
-    if (registrantId) {
-      // Check if any other check-in remains for this registrant
-      const { count } = await supabase
-        .from('check_ins')
-        .select('id', { count: 'exact', head: true })
-        .eq('registrant_id', registrantId);
-
-      if ((count ?? 0) === 0) {
-        await supabase
-          .from('registrants')
-          .update({ is_checked_in: false, checked_in_at: null })
-          .eq('id', registrantId);
-      }
-    }
-
-    showToast(`Undid check-in for "${name}".`, 'info');
-    await Promise.allSettled([refreshTodayCount(), loadRecentDoorEntries()]);
-  } catch (err) {
-    console.error('Failed to undo check-in:', err);
-    showToast('Could not undo check-in. Please run DB migration 016.', 'error');
+    if (cardEl) cardEl.hidden = true;
   }
 }
 
@@ -581,16 +576,11 @@ function setupTask1FastAttendance() {
       const { data: userRes } = await supabase.auth.getUser();
       const usherUserId = userRes?.user?.id || null;
 
-      // 1. Update existing registrant if matched via quick search
-      let regId = existingRegistrantId;
-      if (regId) {
-        await supabase
-          .from('registrants')
-          .update({ is_checked_in: true, checked_in_at: new Date().toISOString() })
-          .eq('id', regId);
-      }
+      // Registrant check-in flags are strictly managed by Admin only;
+      // ushers record door attendance count in check_ins without modifying registrant check-in status.
+      const regId = existingRegistrantId;
 
-      // 2. Insert check-in attendance row with separate adults and children counts
+      // 1. Insert check-in attendance row with separate adults and children counts
       const { error: checkInError } = await supabase
         .from('check_ins')
         .insert({
@@ -762,15 +752,15 @@ function setupTask2WalkInRegistration() {
       const { data: userRes } = await supabase.auth.getUser();
       const usherUserId = userRes?.user?.id || null;
 
-      // 1. Insert Registrant row
+      // 1. Insert Registrant row (only Admin controls registrant check-in status)
       const registrantPayload = {
         category: pendingCategory,
         full_name: fullName,
         location: location || null,
         contact_phone: formattedPhone,
         invited_by: invitedBy || null,
-        is_checked_in: true,
-        checked_in_at: new Date().toISOString(),
+        is_checked_in: false,
+        checked_in_at: null,
         registered_via: 'usher',
         registered_by: usherUserId,
       };
@@ -779,6 +769,9 @@ function setupTask2WalkInRegistration() {
         registrantPayload.church_affiliation = church || null;
         registrantPayload.is_first_time = document.getElementById('walkin-first-time')?.checked ?? false;
       } else {
+        if (pendingCategory === 'church') {
+          registrantPayload.church_affiliation = fullName;
+        }
         registrantPayload.number_of_members = paxCount;
       }
 
