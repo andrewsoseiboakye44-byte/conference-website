@@ -80,3 +80,9 @@ create index if not exists profiles_role_active_idx on public.profiles (role, is
 create index if not exists registrants_registered_via_idx on public.registrants (registered_via, registered_by);
 create index if not exists check_ins_checked_in_by_idx on public.check_ins (checked_in_by, checked_in_at);
 create index if not exists usher_activity_usher_action_idx on public.usher_activity_log (usher_id, action, created_at);
+
+-- 7. Security hardening: lock down registrant reads/updates from anonymous & non-admin callers
+-- Removes the 60-second public SELECT window on registrants (public registration uses write-only insert)
+drop policy if exists "Public registrants can read recent registration" on public.registrants;
+-- Only Admin can update registrant check-in statuses (ushers cannot modify registrant rows)
+drop policy if exists "Ushers can update check-in status" on public.registrants;

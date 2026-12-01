@@ -997,12 +997,12 @@ async function handleSubmit(e) {
     <span>Securing your reservation…</span>
   `;
 
-  const { data, error } = await supabase.from('registrants').insert(payload).select('id').maybeSingle();
+  const { error } = await supabase.from('registrants').insert(payload);
 
   submitBtn.disabled = false;
   submitBtn.innerHTML = originalBtnHtml;
 
-  if (error && error.code !== 'PGRST116') {
+  if (error) {
     console.error(error);
     showToast('Registration encountered an issue. Please check your connection and try again.', 'error');
     return;
@@ -1021,7 +1021,7 @@ async function handleSubmit(e) {
   sendRegistrationConfirmationSms({
     fullName,
     phone,
-    registrantId: data?.id,
+    registrantId: null,
   }).then((res) => {
     if (!smsStatusEl) return;
     if (res?.status === 'sent') {
