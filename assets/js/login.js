@@ -3,7 +3,7 @@
 // loading states, feedback, and role switching.
 // ============================================================
 
-import { signIn, signInAsUsher, getCurrentProfile } from './auth.js';
+import { signIn, signInAsUsher, getCurrentProfile } from './auth.js?v=3.8';
 import './utils.js';
 
 init();

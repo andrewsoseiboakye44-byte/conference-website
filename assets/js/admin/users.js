@@ -59,7 +59,7 @@ export async function initUsers() {
       copyCredsBtn.addEventListener('click', () => {
         const u = document.getElementById('created-usher-user')?.textContent || '';
         const p = document.getElementById('created-usher-pass')?.textContent || '';
-        const loginUrl = `${window.location.origin}/login.html`;
+        const loginUrl = new URL('./login.html#usher', window.location.href).href;
         const text = `Door Usher Login Credentials:\nSign In Link: ${loginUrl}\nRole: Door Usher\nUsername: ${u}\nPassword: ${p}`;
         navigator.clipboard?.writeText(text);
         showToast('Usher login details copied to clipboard!', 'success');
@@ -142,28 +142,60 @@ async function loadUshers() {
   });
 }
 
+async function finalizeUsherProfileAndConfirm(userId, cleanUsername) {
+  if (!userId) return { ok: false, error: 'Missing user ID' };
+
+  // 1. Prefer security-definer RPC (upserts profile AND confirms auth email immediately)
+  try {
+    const { data: rpcData, error: rpcError } = await supabase.rpc('admin_finalize_usher_account', {
+      p_user_id: userId,
+      p_username: cleanUsername,
+    });
+    if (!rpcError && rpcData?.ok) {
+      return { ok: true, confirmedViaRpc: true };
+    }
+  } catch {
+    // RPC may not be installed yet if migration 016 hasn't been executed
+  }
+
+  // 2. Fallback: direct upsert into public.profiles using current Admin session
+  const { error: profileError } = await supabase.from('profiles').upsert({
+    id: userId,
+    role: 'usher',
+    username: cleanUsername,
+    is_active: true,
+    created_at: new Date().toISOString(),
+  });
+
+  if (profileError) {
+    return { ok: false, error: profileError.message || 'Could not assign usher role in profiles table.' };
+  }
+  return { ok: true, confirmedViaRpc: false };
+}
+
 async function handleCreate(e) {
   e.preventDefault();
   const usernameInput = document.getElementById('usher-username-new');
   const passwordInput = document.getElementById('usher-password-new');
   const submitBtn = e.target.querySelector('button[type="submit"]');
 
-  const rawUsername = usernameInput?.value.trim().toLowerCase();
-  const password = passwordInput?.value;
+  const rawUsername = usernameInput?.value.trim().toLowerCase() || '';
+  const baseUser = rawUsername.includes('@') ? rawUsername.split('@')[0] : rawUsername;
+  const password = passwordInput?.value || '';
 
-  if (!rawUsername || !password || password.length < 6) {
+  if (!baseUser || !password || password.length < 6) {
     showToast('Username and a password with at least 6 characters are required.', 'error');
     return;
   }
 
-  // Sanitize username: only lowercase letters, numbers, hyphens, and underscores
-  const cleanUsername = rawUsername.replace(/[^a-z0-9_.-]/g, '');
+  // Sanitize username: only lowercase letters, numbers, dots, hyphens, and underscores
+  const cleanUsername = baseUser.replace(/[^a-z0-9_.-]/g, '');
   if (!cleanUsername) {
     showToast('Please enter a valid alphanumeric username.', 'error');
     return;
   }
 
-  // Pre-check if username is already taken in profiles
+  // Pre-check if username is already active in profiles
   try {
     const { data: existing } = await supabase
       .from('profiles')
@@ -185,8 +217,13 @@ async function handleCreate(e) {
   }
 
   const usherEmail = `${cleanUsername}@usher.conference.com`;
+  let createdUserId = null;
   let success = false;
+  let alreadyExistsInAuth = false;
   let errorMsg = null;
+
+  const { data: sessionData } = await supabase.auth.getSession();
+  const adminToken = sessionData?.session?.access_token || '';
 
   // -------------------------------------------------------------
   // Tier 1: Try Supabase Edge Function create-usher (if deployed)
@@ -201,11 +238,11 @@ async function handleCreate(e) {
       errorMsg = fnRes.error.message;
     }
   } catch (fnErr) {
-    console.warn('Edge Function create-usher not available, trying serverless/PHP proxies:', fnErr);
+    console.warn('Edge Function create-usher unavailable, trying API proxy:', fnErr);
   }
 
   // -------------------------------------------------------------
-  // Tier 2: Try Netlify Serverless Function or Local PHP proxy
+  // Tier 2: Try Vercel Serverless / Netlify Function / Local PHP proxy
   // -------------------------------------------------------------
   if (!success) {
     const proxyCandidates = [
@@ -213,38 +250,61 @@ async function handleCreate(e) {
       '/.netlify/functions/create-usher',
       new URL('api-php/create-usher.php', window.location.href).href,
       '/conference-website/api-php/create-usher.php',
-      new URL('api/create-usher.php', window.location.href).href,
-      '/conference-website/api/create-usher.php',
     ];
 
     for (const proxyUrl of proxyCandidates) {
       try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (adminToken) headers.Authorization = `Bearer ${adminToken}`;
+
         const pRes = await fetch(proxyUrl, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: cleanUsername, password }),
+          headers,
+          body: JSON.stringify({ action: 'create', username: cleanUsername, password }),
         });
+
         if (pRes.status !== 404) {
           const json = await pRes.json().catch(() => null);
-          if (pRes.ok && (json?.ok || json?.success)) {
-            success = true;
+          if (json?.user_id) createdUserId = json.user_id;
+
+          if (pRes.ok && json?.ok) {
+            // Always verify/finalize profile + confirmation via RPC when available
+            if (createdUserId) {
+              const fin = await finalizeUsherProfileAndConfirm(createdUserId, cleanUsername);
+              if (fin.ok) {
+                success = true;
+                break;
+              }
+              errorMsg = fin.error;
+            } else {
+              success = true;
+              break;
+            }
+          } else if (json?.needs_client_finalize && createdUserId) {
+            const fin = await finalizeUsherProfileAndConfirm(createdUserId, cleanUsername);
+            if (fin.ok) {
+              success = true;
+              break;
+            }
+            errorMsg = fin.error;
+          } else if (json?.already_exists || pRes.status === 409) {
+            alreadyExistsInAuth = true;
+            errorMsg = json?.error || `User "${cleanUsername}" already exists in authentication.`;
             break;
           } else if (json?.error) {
             errorMsg = json.error;
           }
         }
       } catch (pErr) {
-        console.warn('Proxy candidate failed:', pErr);
+        console.warn('Proxy candidate note:', pErr);
       }
     }
   }
 
   // -------------------------------------------------------------
   // Tier 3: Direct Isolated Supabase Auth Client Fallback
-  // Uses an isolated Supabase client with persistSession: false so
-  // the Admin session is completely untouched while creating the usher!
   // -------------------------------------------------------------
-  if (!success) {
+  if (!success && !alreadyExistsInAuth) {
     try {
       const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
 
@@ -259,31 +319,29 @@ async function handleCreate(e) {
       const { data: signUpData, error: signUpError } = await isolatedClient.auth.signUp({
         email: usherEmail,
         password: password,
+        options: {
+          data: { role: 'usher', username: cleanUsername },
+        },
       });
 
       if (signUpError) {
         if (signUpError.message?.toLowerCase().includes('already') || signUpError.status === 422) {
+          alreadyExistsInAuth = true;
           errorMsg = `User "${cleanUsername}" already exists in authentication.`;
         } else {
           errorMsg = signUpError.message;
         }
+      } else if (Array.isArray(signUpData?.user?.identities) && signUpData.user.identities.length === 0) {
+        // Supabase returns fake 200 with empty identities if email already exists
+        alreadyExistsInAuth = true;
+        errorMsg = `User "${cleanUsername}" already exists in authentication.`;
       } else if (signUpData?.user?.id) {
-        const newUserId = signUpData.user.id;
-
-        // Insert matching profiles row using active Admin credentials
-        const { error: profileError } = await supabase.from('profiles').upsert({
-          id: newUserId,
-          role: 'usher',
-          username: cleanUsername,
-          is_active: true,
-          created_at: new Date().toISOString(),
-        });
-
-        if (profileError) {
-          console.error('Failed to insert profiles row for usher:', profileError);
-          errorMsg = profileError.message || 'Could not assign usher role in database.';
-        } else {
+        createdUserId = signUpData.user.id;
+        const fin = await finalizeUsherProfileAndConfirm(createdUserId, cleanUsername);
+        if (fin.ok) {
           success = true;
+        } else {
+          errorMsg = fin.error;
         }
       }
     } catch (directErr) {
@@ -292,8 +350,42 @@ async function handleCreate(e) {
     }
   }
 
+  // -------------------------------------------------------------
+  // Tier 4: Recover orphan auth user (exists in auth.users without profile)
+  // -------------------------------------------------------------
+  if (!success && alreadyExistsInAuth) {
+    try {
+      const { data: recData, error: recError } = await supabase.rpc('admin_recover_orphan_usher', {
+        p_username: cleanUsername,
+        p_new_password: password,
+      });
+      if (!recError && recData?.ok) {
+        success = true;
+        errorMsg = null;
+      } else if (recError) {
+        errorMsg = 'This username already exists in authentication without a profile. Run SQL migration 016 in Supabase to auto-recover & enable password resets.';
+      }
+    } catch {
+      // RPC not installed yet
+    }
+  }
+
+  // Final database verification: confirm the usher row truly exists in profiles!
   if (success) {
-    showToast(`Door usher account "${cleanUsername}" created successfully!`, 'success');
+    const { data: verifiedProfile } = await supabase
+      .from('profiles')
+      .select('id, username, role, is_active')
+      .eq('username', cleanUsername)
+      .maybeSingle();
+
+    if (!verifiedProfile) {
+      success = false;
+      errorMsg = 'Account profile could not be verified in the database. Please run migration 016 in Supabase SQL Editor.';
+    }
+  }
+
+  if (success) {
+    showToast(`Door usher account "${cleanUsername}" created and verified!`, 'success');
     const banner = document.getElementById('usher-created-banner');
     const userEl = document.getElementById('created-usher-user');
     const passEl = document.getElementById('created-usher-pass');
@@ -334,28 +426,37 @@ async function deleteUsher(id, username) {
   }
 
   try {
-    // 1. Delete profile row
-    const { error: profileError } = await supabase
-      .from('profiles')
-      .delete()
-      .eq('id', id);
+    // 1. Prefer RPC which cleanly removes both profile AND auth.users record
+    const { data: rpcData, error: rpcError } = await supabase.rpc('admin_delete_usher_account', {
+      p_user_id: id,
+    });
 
-    if (profileError) throw profileError;
+    if (rpcError || !rpcData?.ok) {
+      // 2. Fallback: direct profile deletion + serverless cleanup
+      const { error: profileError } = await supabase
+        .from('profiles')
+        .delete()
+        .eq('id', id);
 
-    // 2. Attempt auth deletion via proxy if available
-    try {
-      await fetch('/.netlify/functions/delete-usher', {
+      if (profileError) throw profileError;
+
+      const { data: sessionData } = await supabase.auth.getSession();
+      const adminToken = sessionData?.session?.access_token || '';
+      await fetch('/api/create-usher', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: id }),
+        headers: {
+          'Content-Type': 'application/json',
+          ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
+        },
+        body: JSON.stringify({ action: 'delete', user_id: id }),
       }).catch(() => null);
-    } catch {}
+    }
 
     showToast(`Usher account "${username}" deleted successfully.`, 'success');
     await loadUshers();
   } catch (err) {
     console.error('Failed to delete usher:', err);
-    showToast('Failed to delete usher account. Check database permissions.', 'error');
+    showToast(`Failed to delete usher account: ${err.message || 'Check database permissions.'}`, 'error');
   }
 }
 
@@ -369,34 +470,49 @@ async function resetPassword(id, username) {
   }
 
   let resetSuccess = false;
-  let resetError = null;
 
-  // 1. Try Supabase Edge Function
+  // 1. Try Database Admin RPC (migration 016)
   try {
-    const { data, error } = await supabase.functions.invoke('reset-usher-password', {
-      body: { user_id: id, password: newPassword },
+    const { data, error } = await supabase.rpc('admin_reset_usher_password', {
+      p_user_id: id,
+      p_new_password: newPassword,
     });
-    if (!error && (data?.ok || data?.success)) {
+    if (!error && data?.ok) {
       resetSuccess = true;
     }
-  } catch (e) {
-    resetError = e.message;
+  } catch {}
+
+  // 2. Try Supabase Edge Function
+  if (!resetSuccess) {
+    try {
+      const { data, error } = await supabase.functions.invoke('reset-usher-password', {
+        body: { user_id: id, password: newPassword },
+      });
+      if (!error && (data?.ok || data?.success)) {
+        resetSuccess = true;
+      }
+    } catch {}
   }
 
-  // 2. Try Netlify Serverless or PHP proxy
+  // 3. Try Vercel Serverless Function / Netlify / PHP proxy
   if (!resetSuccess) {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const adminToken = sessionData?.session?.access_token || '';
     const candidates = [
+      '/api/create-usher',
       '/.netlify/functions/reset-usher-password',
       new URL('api/reset-usher-password.php', window.location.href).href,
-      '/conference-website/api/reset-usher-password.php',
     ];
 
     for (const url of candidates) {
       try {
         const res = await fetch(url, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user_id: id, password: newPassword, username }),
+          headers: {
+            'Content-Type': 'application/json',
+            ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
+          },
+          body: JSON.stringify({ action: 'reset-password', user_id: id, password: newPassword, username }),
         });
         if (res.status !== 404) {
           const json = await res.json().catch(() => null);
@@ -412,7 +528,7 @@ async function resetPassword(id, username) {
   if (resetSuccess) {
     showToast(`Password for "${username}" updated successfully!`, 'success');
   } else {
-    alert(`Password reset requires administrative Edge Functions.\n\nQuick alternative: You can delete the usher "${username}" and re-create it with the new password in 5 seconds!`);
+    showToast('Password reset requires SQL migration 016 or SUPABASE_SERVICE_ROLE_KEY. You can also delete & re-create the usher.', 'error');
   }
 }
 
@@ -439,9 +555,11 @@ async function loadUsherActivityLog() {
             ? '<span class="badge" style="background:#EFF6FF; color:#2563EB;"><i class="bi bi-person-plus-fill"></i> Walk-in Reg</span>'
             : '<span class="badge" style="background:#F1F5F9; color:#475569;"><i class="bi bi-box-arrow-in-right"></i> Login</span>');
 
-      const name = log.registrants?.full_name || log.details?.names || log.details?.attendee_name || '—';
-      const headcount = log.details?.pax ? `${log.details.pax} pax` : (log.details?.members ? `${log.details.members} pax` : '1 pax');
-      const details = log.registrants?.church_affiliation || log.details?.church || log.details?.church_affiliation || 'General Fellowship';
+      const name = log.registrants?.full_name || log.details?.names || log.details?.full_name || log.details?.attendee_name || (log.action === 'login' ? `Usher: ${log.details?.username || 'Door Usher'}` : '—');
+      const headcount = log.action === 'login'
+        ? 'Session'
+        : (log.details?.pax ? `${log.details.pax} pax` : (log.details?.members ? `${log.details.members} pax` : '1 pax'));
+      const details = log.registrants?.church_affiliation || log.details?.church || log.details?.church_affiliation || (log.action === 'login' ? 'Signed in to Door Station' : (log.details?.phone || 'General Fellowship'));
 
       return `
         <tr>

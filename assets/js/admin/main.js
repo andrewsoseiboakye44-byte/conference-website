@@ -16,7 +16,7 @@ import { initRegistrants } from './registrants.js?v=3.3';
 import { initInvite, initContactsDirectory, loadContactsDirectory, loadBatches } from './invite.js?v=3.8';
 import { initCampaigns, refreshCampaignView } from './campaigns.js?v=3.8';
 import { initGateway } from './gateway.js';
-import { initUsers } from './users.js';
+import { initUsers } from './users.js?v=3.8';
 
 const moduleInitializers = {
   dashboard: initDashboard,

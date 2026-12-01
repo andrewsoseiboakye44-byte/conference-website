@@ -6,8 +6,9 @@
 // ============================================================
 
 import { supabase } from './config.js';
-import { requireRole, signOut } from './auth.js';
-import { formatPhoneNumber, showToast, debounce, escapeHtml, formatDate } from './utils.js';
+import { requireRole, signOut } from './auth.js?v=3.8';
+import { formatPhoneNumber, showToast, debounce, escapeHtml, formatDate, formatTime } from './utils.js';
+import { sendRegistrationConfirmationSms } from './sms.js?v=3.8';
 
 let currentProfile = null;
 let currentConferenceSettings = null;
@@ -15,11 +16,25 @@ let selectedSessionDate = new Date().toISOString().split('T')[0];
 let pendingCategory = 'person';
 let isSubmitting = false;
 
-function getIsoSessionTimestamp(sessionDate) {
+function getTodayStr() {
   const now = new Date();
-  const pad = (n) => String(n).padStart(2, '0');
-  const timeStr = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-  return `${sessionDate}T${timeStr}.000Z`;
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getIsoSessionTimestamp(sessionDate) {
+  if (sessionDate === getTodayStr()) {
+    return new Date().toISOString();
+  }
+  return new Date(`${sessionDate}T12:00:00`).toISOString();
+}
+
+function getDayBoundsIso(sessionDate) {
+  const start = new Date(`${sessionDate}T00:00:00`).toISOString();
+  const end = new Date(`${sessionDate}T23:59:59.999`).toISOString();
+  return { start, end };
 }
 
 init();
@@ -28,22 +43,42 @@ async function init() {
   currentProfile = await requireRole('usher');
   if (!currentProfile) return;
 
+  // Show logged-in usher badge
+  const identityPill = document.getElementById('usher-identity-pill');
+  const usernameText = document.getElementById('usher-username-text');
+  if (identityPill && usernameText) {
+    usernameText.textContent = currentProfile.username || 'Usher';
+    identityPill.style.display = 'inline-flex';
+  }
+
+  // Record usher login activity once per browser session
+  if (!sessionStorage.getItem('usher_login_logged')) {
+    sessionStorage.setItem('usher_login_logged', 'true');
+    supabase.from('usher_activity_log').insert({
+      usher_id: currentProfile.id,
+      action: 'login',
+      details: { username: currentProfile.username || 'usher', station: 'door_web' },
+    }).then(() => {}).catch(() => {});
+  }
+
   // Logout button
   document.getElementById('logout-btn')?.addEventListener('click', signOut);
 
-  // Manual refresh counter
-  document.getElementById('refresh-counter-btn')?.addEventListener('click', async () => {
-    await refreshTodayCount();
-    showToast('Attendance count refreshed.', 'info');
-  });
+  // Manual refresh counter & recent log
+  const refreshAll = async (notify = false) => {
+    await Promise.allSettled([refreshTodayCount(), loadRecentDoorEntries()]);
+    if (notify) showToast('Attendance count and log refreshed.', 'info');
+  };
+  document.getElementById('refresh-counter-btn')?.addEventListener('click', () => refreshAll(true));
+  document.getElementById('btn-refresh-door-log')?.addEventListener('click', () => refreshAll(true));
 
   // Load conference dates into session date selector
   await loadConferenceDates();
 
-  // Load initial attendance count
-  await refreshTodayCount();
+  // Load initial attendance count and recent entries
+  await refreshAll(false);
 
-  // Listen for realtime attendance inserts
+  // Listen for realtime attendance inserts/deletes
   subscribeToCheckIns();
 
   // Setup the two tasks
@@ -59,56 +94,72 @@ async function init() {
 async function loadConferenceDates() {
   const dateSelect = document.getElementById('usher-session-date');
   const dayBadge = document.getElementById('session-day-badge');
+  const confNameEl = document.getElementById('usher-conf-name');
   if (!dateSelect) return;
+
+  const todayStr = getTodayStr();
 
   try {
     const { data, error } = await supabase
       .from('conference_settings')
-      .select('conference_name, start_date, end_date, schedule, venue')
+      .select('conference_name, start_date, end_date, schedule, daily_time, venue')
       .limit(1)
       .maybeSingle();
 
     if (error) throw error;
     currentConferenceSettings = data;
 
-    const options = [];
-    const todayStr = new Date().toISOString().split('T')[0];
+    if (confNameEl && data?.conference_name) {
+      confNameEl.textContent = data.conference_name;
+    }
 
-    // Check if multi-day schedule JSON exists
+    const options = [];
+    const seenDates = new Set();
+
+    // Check if multi-day schedule JSON exists in schedule or daily_time fallback
     let scheduleDays = [];
-    if (data?.schedule) {
-      scheduleDays = Array.isArray(data.schedule) ? data.schedule : [];
+    if (Array.isArray(data?.schedule) && data.schedule.length > 0) {
+      scheduleDays = data.schedule;
+    } else if (typeof data?.daily_time === 'string' && data.daily_time.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(data.daily_time);
+        if (Array.isArray(parsed.schedule)) scheduleDays = parsed.schedule;
+      } catch {}
     }
 
     if (scheduleDays.length > 0) {
       scheduleDays.forEach((day, idx) => {
-        const dayLabel = day.day_title ? `${day.day_title} — ${day.theme || 'Program'}` : `Day ${idx + 1}`;
+        const dayLabel = day.day_title ? `${day.day_title}${day.theme ? ' — ' + day.theme : ''}` : `Day ${idx + 1}`;
         const dayDate = day.date || todayStr;
-        const formatted = formatDate(dayDate);
-        options.push({
-          date: dayDate,
-          label: `${dayLabel} (${formatted})`,
-        });
+        if (!seenDates.has(dayDate)) {
+          seenDates.add(dayDate);
+          options.push({
+            date: dayDate,
+            label: `${dayLabel} (${formatDate(dayDate)})`,
+          });
+        }
       });
     } else if (data?.start_date && data?.end_date) {
-      // Build range between start_date and end_date
-      let cur = new Date(data.start_date);
-      const end = new Date(data.end_date);
+      let cur = new Date(`${data.start_date}T12:00:00Z`);
+      const end = new Date(`${data.end_date}T12:00:00Z`);
       let dayNum = 1;
       while (cur <= end && dayNum <= 14) {
         const dStr = cur.toISOString().split('T')[0];
-        options.push({
-          date: dStr,
-          label: `Day ${dayNum} (${formatDate(dStr)})`,
-        });
-        cur.setDate(cur.getDate() + 1);
+        if (!seenDates.has(dStr)) {
+          seenDates.add(dStr);
+          options.push({
+            date: dStr,
+            label: `Day ${dayNum} (${formatDate(dStr)})`,
+          });
+        }
+        cur.setUTCDate(cur.getUTCDate() + 1);
         dayNum++;
       }
     }
 
-    // Always ensure today or start date is an option
-    if (options.length === 0) {
-      options.push({
+    // Always include Today if not already present so ad-hoc check-ins work anytime
+    if (!seenDates.has(todayStr)) {
+      options.unshift({
         date: todayStr,
         label: `Today (${formatDate(todayStr)})`,
       });
@@ -118,15 +169,9 @@ async function loadConferenceDates() {
       <option value="${opt.date}">${escapeHtml(opt.label)}</option>
     `).join('');
 
-    // Pre-select today if matched, otherwise first option
     const matchingToday = options.find((o) => o.date === todayStr);
-    if (matchingToday) {
-      dateSelect.value = todayStr;
-      selectedSessionDate = todayStr;
-    } else {
-      selectedSessionDate = options[0].date;
-      dateSelect.value = options[0].date;
-    }
+    selectedSessionDate = matchingToday ? todayStr : options[0].date;
+    dateSelect.value = selectedSessionDate;
 
     if (dayBadge) {
       dayBadge.textContent = `${formatDate(selectedSessionDate)}`;
@@ -137,18 +182,17 @@ async function loadConferenceDates() {
       if (dayBadge) {
         dayBadge.textContent = `${formatDate(selectedSessionDate)}`;
       }
-      await refreshTodayCount();
+      await Promise.allSettled([refreshTodayCount(), loadRecentDoorEntries()]);
     });
   } catch (err) {
     console.warn('Could not load conference session dates:', err);
-    const todayStr = new Date().toISOString().split('T')[0];
     dateSelect.innerHTML = `<option value="${todayStr}">Today (${formatDate(todayStr)})</option>`;
     selectedSessionDate = todayStr;
   }
 }
 
 // -------------------------------------------------------------
-// Live Headcount Attendance Counter
+// Live Headcount Attendance Counter & Station Activity Feed
 // -------------------------------------------------------------
 
 async function refreshTodayCount() {
@@ -156,23 +200,20 @@ async function refreshTodayCount() {
   if (!counterEl) return;
 
   try {
-    // Sum all adults + children checked in on the selected session date
-    const startOfSelectedDay = `${selectedSessionDate}T00:00:00.000Z`;
-    const endOfSelectedDay = `${selectedSessionDate}T23:59:59.999Z`;
+    const { start, end } = getDayBoundsIso(selectedSessionDate);
 
     const { data, error } = await supabase
       .from('check_ins')
       .select('adults, children')
-      .gte('checked_in_at', startOfSelectedDay)
-      .lte('checked_in_at', endOfSelectedDay);
+      .gte('checked_in_at', start)
+      .lte('checked_in_at', end);
 
     if (error) {
-      // Fallback: simple count
       const { count } = await supabase
         .from('check_ins')
         .select('id', { count: 'exact', head: true })
-        .gte('checked_in_at', startOfSelectedDay)
-        .lte('checked_in_at', endOfSelectedDay);
+        .gte('checked_in_at', start)
+        .lte('checked_in_at', end);
       counterEl.textContent = count ?? 0;
       return;
     }
@@ -189,11 +230,116 @@ async function refreshTodayCount() {
   }
 }
 
+async function loadRecentDoorEntries() {
+  const listEl = document.getElementById('recent-door-entries-list');
+  if (!listEl) return;
+
+  try {
+    const { start, end } = getDayBoundsIso(selectedSessionDate);
+
+    const [{ data: checkIns, error }, { data: actLogs }] = await Promise.all([
+      supabase
+        .from('check_ins')
+        .select('id, registrant_id, adults, children, sex, checked_in_at, registrants(full_name, church_affiliation, category)')
+        .gte('checked_in_at', start)
+        .lte('checked_in_at', end)
+        .order('checked_in_at', { ascending: false })
+        .limit(10),
+      supabase
+        .from('usher_activity_log')
+        .select('registrant_id, action, details, created_at')
+        .in('action', ['check_in', 'new_registration'])
+        .order('created_at', { ascending: false })
+        .limit(20),
+    ]);
+
+    if (error) throw error;
+
+    if (!checkIns || checkIns.length === 0) {
+      listEl.innerHTML = '<p style="margin: 0; color: #94A3B8; font-size: 0.88rem; text-align: center; padding: 14px;">No door check-ins recorded for this date yet.</p>';
+      return;
+    }
+
+    const logByRegId = new Map();
+    const unlinkedLogs = [];
+    (actLogs || []).forEach((l) => {
+      if (l.registrant_id && !logByRegId.has(l.registrant_id)) {
+        logByRegId.set(l.registrant_id, l);
+      } else if (!l.registrant_id && l.details) {
+        unlinkedLogs.push(l);
+      }
+    });
+
+    listEl.innerHTML = checkIns.map((ci) => {
+      const matchedLog = ci.registrant_id ? logByRegId.get(ci.registrant_id) : null;
+      const pax = Math.max(1, (Number(ci.adults) || 1) + (Number(ci.children) || 0));
+      const name = ci.registrants?.full_name || matchedLog?.details?.names || 'Door Attendee / Group';
+      const church = ci.registrants?.church_affiliation || matchedLog?.details?.church || ci.registrants?.category || 'General';
+
+      return `
+        <div class="door-entry-item">
+          <div class="door-entry-item__info">
+            <div class="door-entry-item__name">${escapeHtml(name)}</div>
+            <div class="door-entry-item__meta">
+              ${escapeHtml(church)} · ${escapeHtml(formatTime(ci.checked_in_at))}
+            </div>
+          </div>
+          <div class="door-entry-item__actions">
+            <span class="badge" style="background: #DBEAFE; color: #1E40AF; font-weight: 800;">
+              ${pax} pax
+            </span>
+            <button type="button" class="btn btn--ghost btn--sm undo-checkin-btn" data-checkin-id="${ci.id}" data-reg-id="${ci.registrant_id || ''}" data-name="${escapeHtml(name)}" style="color: #DC2626; padding: 4px 8px; font-size: 0.78rem;" title="Undo this check-in entry">
+              <i class="bi bi-arrow-counterclockwise"></i> Undo
+            </button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('.undo-checkin-btn').forEach((btn) => {
+      btn.addEventListener('click', () => handleUndoDoorEntry(btn.dataset.checkinId, btn.dataset.regId, btn.dataset.name));
+    });
+  } catch (err) {
+    console.warn('Could not load recent door entries:', err);
+  }
+}
+
+async function handleUndoDoorEntry(checkInId, registrantId, name) {
+  if (!confirm(`Undo check-in entry for "${name}"?`)) return;
+
+  try {
+    const { error } = await supabase.from('check_ins').delete().eq('id', checkInId);
+    if (error) throw error;
+
+    if (registrantId) {
+      // Check if any other check-in remains for this registrant
+      const { count } = await supabase
+        .from('check_ins')
+        .select('id', { count: 'exact', head: true })
+        .eq('registrant_id', registrantId);
+
+      if ((count ?? 0) === 0) {
+        await supabase
+          .from('registrants')
+          .update({ is_checked_in: false, checked_in_at: null })
+          .eq('id', registrantId);
+      }
+    }
+
+    showToast(`Undid check-in for "${name}".`, 'info');
+    await Promise.allSettled([refreshTodayCount(), loadRecentDoorEntries()]);
+  } catch (err) {
+    console.error('Failed to undo check-in:', err);
+    showToast('Could not undo check-in. Please run DB migration 016.', 'error');
+  }
+}
+
 function subscribeToCheckIns() {
   supabase
     .channel('check-ins-door-station')
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'check_ins' }, () => {
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'check_ins' }, () => {
       refreshTodayCount();
+      loadRecentDoorEntries();
     })
     .subscribe();
 }
@@ -277,15 +423,17 @@ function setupTask1FastAttendance() {
         return;
       }
 
-      const hasDigits = /\d/.test(q);
-      const phoneQuery = hasDigits ? formatPhoneNumber(q) : null;
+      const sanitized = q.replace(/[,()]/g, '').trim();
+      if (!sanitized) return;
+      const hasDigits = /\d/.test(sanitized);
+      const phoneQuery = hasDigits ? formatPhoneNumber(sanitized) : null;
       const orFilter = phoneQuery
-        ? `full_name.ilike.%${q}%,contact_phone.ilike.%${phoneQuery}%,church_affiliation.ilike.%${q}%`
-        : `full_name.ilike.%${q}%,church_affiliation.ilike.%${q}%`;
+        ? `full_name.ilike.%${sanitized}%,contact_phone.ilike.%${phoneQuery}%,church_affiliation.ilike.%${sanitized}%`
+        : `full_name.ilike.%${sanitized}%,church_affiliation.ilike.%${sanitized}%`;
 
       const { data, error } = await supabase
         .from('registrants')
-        .select('id, full_name, category, church_affiliation, contact_phone, is_checked_in')
+        .select('id, full_name, category, church_affiliation, contact_phone, is_checked_in, number_of_members')
         .or(orFilter)
         .limit(6);
 
@@ -315,8 +463,17 @@ function setupTask1FastAttendance() {
           const item = data.find((x) => x.id === btn.dataset.id);
           if (item) {
             namesInput.value = item.full_name;
-            churchInput.value = item.church_affiliation || 'General Fellowship';
+            churchInput.value = item.church_affiliation || (item.category === 'church' ? item.full_name : 'General Fellowship');
             namesInput.dataset.registrantId = item.id;
+            if (item.number_of_members && item.number_of_members > 1) {
+              paxInput.value = String(item.number_of_members);
+            }
+            const matchedBanner = document.getElementById('usher-matched-banner');
+            const matchedName = document.getElementById('usher-matched-name');
+            if (matchedBanner && matchedName) {
+              matchedName.textContent = `${item.full_name} (${item.contact_phone || item.category})`;
+              matchedBanner.hidden = false;
+            }
             resultsEl.innerHTML = '';
             searchInput.value = '';
             paxInput.focus();
@@ -325,6 +482,15 @@ function setupTask1FastAttendance() {
       });
     }, 300));
   }
+
+  document.getElementById('btn-clear-matched')?.addEventListener('click', () => {
+    delete namesInput.dataset.registrantId;
+    namesInput.value = '';
+    churchInput.value = '';
+    const matchedBanner = document.getElementById('usher-matched-banner');
+    if (matchedBanner) matchedBanner.hidden = true;
+    namesInput.focus();
+  });
 
   // Fast Attendance Form Submission
   form?.addEventListener('submit', async (e) => {
@@ -359,29 +525,9 @@ function setupTask1FastAttendance() {
       const { data: userRes } = await supabase.auth.getUser();
       const usherUserId = userRes?.user?.id || null;
 
-      // 1. If not linked to an existing registrant, create a quick door entry
+      // 1. Update existing registrant if matched via quick search (never pollute registrants with fake phone numbers)
       let regId = existingRegistrantId;
-      if (!regId) {
-        const { data: newReg, error: regError } = await supabase
-          .from('registrants')
-          .insert({
-            category: paxCount > 1 ? 'church' : 'person',
-            full_name: names,
-            church_affiliation: church,
-            contact_phone: '0000000000', // placeholder for quick door headcount
-            is_checked_in: true,
-            checked_in_at: new Date().toISOString(),
-            registered_via: 'usher',
-            registered_by: usherUserId,
-          })
-          .select('id')
-          .single();
-
-        if (!regError && newReg) {
-          regId = newReg.id;
-        }
-      } else {
-        // Mark existing registrant checked in
+      if (regId) {
         await supabase
           .from('registrants')
           .update({ is_checked_in: true, checked_in_at: new Date().toISOString() })
@@ -422,8 +568,10 @@ function setupTask1FastAttendance() {
       churchInput.value = '';
       paxInput.value = '1';
       delete namesInput.dataset.registrantId;
+      const matchedBanner = document.getElementById('usher-matched-banner');
+      if (matchedBanner) matchedBanner.hidden = true;
 
-      await refreshTodayCount();
+      await Promise.allSettled([refreshTodayCount(), loadRecentDoorEntries()]);
       namesInput.focus();
     } catch (err) {
       console.error('Failed to submit attendance:', err);
@@ -466,9 +614,21 @@ function setupTask2WalkInRegistration() {
       // Default headcount adjust for group categories
       const paxInput = document.getElementById('walkin-pax');
       if (paxInput && (pendingCategory === 'institution' || pendingCategory === 'church')) {
-        paxInput.value = '5';
+        const groupMembersInput = form.querySelector(`.reg-form__group[data-group="${pendingCategory}"] [name="number_of_members"]`);
+        paxInput.value = groupMembersInput?.value || '5';
       } else if (paxInput) {
         paxInput.value = '1';
+      }
+    });
+  });
+
+  // Sync delegation size input with headcount automatically
+  form.querySelectorAll('[name="number_of_members"]').forEach((input) => {
+    input.addEventListener('input', () => {
+      const paxInput = document.getElementById('walkin-pax');
+      const val = parseInt(input.value, 10);
+      if (paxInput && val >= 1) {
+        paxInput.value = String(val);
       }
     });
   });
@@ -553,7 +713,7 @@ function setupTask2WalkInRegistration() {
           contact_phone: formattedPhone,
           batch_label: `Door Walk-in (${formatDate(selectedSessionDate)})`,
           converted: true,
-          converted_at: new Date().toISOString(),
+          registrant_id: newReg.id,
           sms_sent: false,
           uploaded_by: usherUserId,
         });
@@ -588,13 +748,20 @@ function setupTask2WalkInRegistration() {
         },
       });
 
+      // 5. Dispatch confirmation SMS in background
+      sendRegistrationConfirmationSms({
+        fullName,
+        phone: formattedPhone,
+        registrantId: newReg.id,
+      }).catch(() => {});
+
       showToast(`Success! ${fullName} registered and counted (${paxCount} pax admitted).`, 'success');
 
       // Reset form
       form.reset();
       document.getElementById('walkin-pax').value = '1';
 
-      await refreshTodayCount();
+      await Promise.allSettled([refreshTodayCount(), loadRecentDoorEntries()]);
 
       // Return to Task 1 ready for the next person
       document.getElementById('btn-switch-registered')?.click();

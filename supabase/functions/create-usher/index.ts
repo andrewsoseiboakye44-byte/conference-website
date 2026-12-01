@@ -18,19 +18,21 @@ Deno.serve(async (req) => {
       return new Response(JSON.stringify({ error: 'Username and a 6+ character password are required' }), { status: 400, headers: corsHeaders });
     }
 
-    const email = `${username.trim().toLowerCase()}@usher.local`;
+    const cleanUsername = username.trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
+    const email = `${cleanUsername}@usher.conference.com`;
 
     const { data: created, error: createError } = await admin.auth.admin.createUser({
       email,
       password,
       email_confirm: true,
+      user_metadata: { role: 'usher', username: cleanUsername },
     });
     if (createError) throw createError;
 
-    const { error: profileError } = await admin.from('profiles').insert({
+    const { error: profileError } = await admin.from('profiles').upsert({
       id: created.user.id,
       role: 'usher',
-      username: username.trim().toLowerCase(),
+      username: cleanUsername,
       is_active: true,
     });
     if (profileError) throw profileError;
