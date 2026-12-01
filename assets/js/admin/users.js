@@ -15,7 +15,7 @@ import {
   renderDailyAttendanceTable,
   exportDailyAttendanceCountsCsv,
   exportDailyAttendanceCountsExcel,
-} from './attendance-summary.js?v=4.0';
+} from './attendance-summary.js?v=4.2';
 
 let cachedUshers = [];
 let cachedCheckIns = [];
@@ -56,14 +56,21 @@ export async function refreshUsersWorkspace() {
   renderUshersTable();
   populateAuditUsherFilter();
   renderUsherActivityLog();
+  const dailyPanel = document.getElementById('users-daily-panel');
   try {
     // Strictly pass usher-recorded check-ins only (exclude admin manual & public SMS/link registrations)
     const usherIds = new Set(cachedUshers.map((u) => u.id));
     const usherOnlyCheckIns = cachedCheckIns.filter((ci) => ci.checked_in_by && usherIds.has(ci.checked_in_by));
     cachedUsersDailySummary = await fetchDailyAttendanceSummary(usherOnlyCheckIns);
-    renderDailyAttendanceTable(document.getElementById('users-daily-tbody'), cachedUsersDailySummary);
+    if (!cachedUsersDailySummary || cachedUsersDailySummary.days.length === 0) {
+      if (dailyPanel) dailyPanel.hidden = true;
+    } else {
+      if (dailyPanel) dailyPanel.hidden = false;
+      renderDailyAttendanceTable(document.getElementById('users-daily-tbody'), cachedUsersDailySummary);
+    }
   } catch (err) {
     console.warn('Could not load daily summary inside users view:', err);
+    if (dailyPanel) dailyPanel.hidden = true;
   }
 }
 
@@ -150,17 +157,17 @@ function bindUserFormAndModals() {
     filterAction.addEventListener('change', renderUsherActivityLog);
   }
 
-  // Daily Attendance Counts-Only Export buttons
-  const dailyCsvBtn = document.getElementById('users-export-daily-csv-btn');
-  if (dailyCsvBtn && !dailyCsvBtn.dataset.bound) {
-    dailyCsvBtn.dataset.bound = 'true';
-    dailyCsvBtn.addEventListener('click', () => exportDailyAttendanceCountsCsv(cachedUsersDailySummary));
-  }
-  const dailyExcelBtn = document.getElementById('users-export-daily-excel-btn');
-  if (dailyExcelBtn && !dailyExcelBtn.dataset.bound) {
-    dailyExcelBtn.dataset.bound = 'true';
-    dailyExcelBtn.addEventListener('click', () => exportDailyAttendanceCountsExcel(cachedUsersDailySummary));
-  }
+      // Daily Attendance Counts-Only Export buttons
+      const dailyCsvBtn = document.getElementById('users-export-daily-csv-btn');
+      if (dailyCsvBtn && !dailyCsvBtn.dataset.bound) {
+        dailyCsvBtn.dataset.bound = 'true';
+        dailyCsvBtn.addEventListener('click', () => exportDailyAttendanceCountsCsv(cachedUsersDailySummary));
+      }
+      const dailyExcelBtn = document.getElementById('users-export-daily-excel-btn');
+      if (dailyExcelBtn && !dailyExcelBtn.dataset.bound) {
+        dailyExcelBtn.dataset.bound = 'true';
+        dailyExcelBtn.addEventListener('click', () => exportDailyAttendanceCountsExcel(cachedUsersDailySummary));
+      }
 
   // Usher Records Modal Events
   const recordsModal = document.getElementById('usher-records-modal');
@@ -242,31 +249,31 @@ function getUsherStatsMap() {
   const usherIds = new Set(cachedUshers.map((u) => u.id));
   const stats = new Map();
 
-  cachedUshers.forEach((u) => {
-    stats.set(u.id, {
-      adults: 0,
-      children: 0,
-      headcount: 0,
-      checkins: 0,
-      walkins: 0,
-      lastActiveAt: null,
-    });
-  });
+            cachedUshers.forEach((u) => {
+              stats.set(u.id, {
+                adults: 0,
+                children: 0,
+                headcount: 0,
+                checkins: 0,
+                walkins: 0,
+                lastActiveAt: null,
+              });
+            });
 
-  // Aggregate check-ins per usher (separate adults and children)
-  cachedCheckIns.forEach((ci) => {
-    if (!ci.checked_in_by || !usherIds.has(ci.checked_in_by)) return;
-    const s = stats.get(ci.checked_in_by);
-    const a = Math.max(0, Number(ci.adults ?? 0));
-    const c = Math.max(0, Number(ci.children ?? 0));
-    s.adults += a;
-    s.children += c;
-    s.headcount += a + c;
-    s.checkins += 1;
-    if (!s.lastActiveAt || new Date(ci.checked_in_at) > new Date(s.lastActiveAt)) {
-      s.lastActiveAt = ci.checked_in_at;
-    }
-  });
+            // Aggregate check-ins per usher (separate adults and children)
+            cachedCheckIns.forEach((ci) => {
+              if (!ci.checked_in_by || !usherIds.has(ci.checked_in_by)) return;
+              const s = stats.get(ci.checked_in_by);
+              const a = Math.max(0, Number(ci.adults ?? 0));
+              const c = Math.max(0, Number(ci.children ?? 0));
+              s.adults += a;
+              s.children += c;
+              s.headcount += a + c;
+              s.checkins += 1;
+              if (!s.lastActiveAt || new Date(ci.checked_in_at) > new Date(s.lastActiveAt)) {
+                s.lastActiveAt = ci.checked_in_at;
+              }
+            });
 
   // Aggregate walk-in registrations per usher
   cachedUsherRegistrants.forEach((r) => {
@@ -275,14 +282,14 @@ function getUsherStatsMap() {
     s.walkins += 1;
   });
 
-  // Also check activity logs for lastActiveAt
-  cachedActivityLogs.forEach((log) => {
-    if (!log.usher_id || !usherIds.has(log.usher_id)) return;
-    const s = stats.get(log.usher_id);
-    if (!s.lastActiveAt || new Date(log.created_at) > new Date(s.lastActiveAt)) {
-      s.lastActiveAt = log.created_at;
-    }
-  });
+            // Also check activity logs for lastActiveAt
+            cachedActivityLogs.forEach((log) => {
+              if (!log.usher_id || !usherIds.has(log.usher_id)) return;
+              const s = stats.get(log.usher_id);
+              if (!s.lastActiveAt || new Date(log.created_at) > new Date(s.lastActiveAt)) {
+                s.lastActiveAt = log.created_at;
+              }
+            });
 
   return stats;
 }
@@ -292,10 +299,10 @@ function renderEventSummaryCards() {
   const totalAccounts = cachedUshers.length;
   const activeAccounts = cachedUshers.filter((u) => u.is_active).length;
 
-  let totalAdults = 0;
-  let totalChildren = 0;
-  let totalEventHeadcount = 0;
-  let totalCheckInEntries = 0;
+            let totalAdults = 0;
+            let totalChildren = 0;
+            let totalEventHeadcount = 0;
+            let totalCheckInEntries = 0;
 
   // Strictly count check-ins recorded by usher accounts from the usher station only
   // (Never include public SMS/link registrations or admin manual registrations)
@@ -337,8 +344,8 @@ function renderEventSummaryCards() {
   const elHeadcount = document.getElementById('usher-sum-headcount');
   if (elHeadcount) elHeadcount.textContent = totalEventHeadcount.toLocaleString();
 
-  const elSplitHint = document.getElementById('usher-sum-split-hint');
-  if (elSplitHint) elSplitHint.textContent = `${totalAdults.toLocaleString()} Adults · ${totalChildren.toLocaleString()} Children`;
+            const elSplitHint = document.getElementById('usher-sum-split-hint');
+            if (elSplitHint) elSplitHint.textContent = `${totalAdults.toLocaleString()} Adults · ${totalChildren.toLocaleString()} Children`;
 
   const elCheckins = document.getElementById('usher-sum-checkins');
   if (elCheckins) elCheckins.textContent = totalCheckInEntries.toLocaleString();
@@ -477,8 +484,8 @@ function openUsherRecordsModal(usherId) {
   const summaryEl = document.getElementById('usher-records-summary');
   const listEl = document.getElementById('usher-records-list');
 
-  const statsMap = getUsherStatsMap();
-  const s = statsMap.get(u.id) || { adults: 0, children: 0, headcount: 0, checkins: 0, walkins: 0, lastActiveAt: null };
+              const statsMap = getUsherStatsMap();
+              const s = statsMap.get(u.id) || { adults: 0, children: 0, headcount: 0, checkins: 0, walkins: 0, lastActiveAt: null };
 
   if (titleEl) titleEl.textContent = `${u.username} — Attendance Records`;
   if (subtitleEl) {
@@ -508,49 +515,49 @@ function openUsherRecordsModal(usherId) {
   const records = [];
   const seenLogKeys = new Set();
 
-  cachedActivityLogs
-    .filter((l) => (l.usher_id === u.id || l.details?.usher_username === u.username) && l.action !== 'login')
-    .forEach((l) => {
-      const name = l.registrants?.full_name || l.details?.names || l.details?.full_name || 'Door Entry';
-      const adults = Number(l.details?.adults ?? l.details?.pax ?? 1);
-      const children = Number(l.details?.children ?? 0);
-      const pax = Math.max(1, Number(l.details?.pax ?? (adults + children)));
-      const church = l.registrants?.church_affiliation || l.details?.church || l.details?.phone || 'General Fellowship';
-      const time = l.created_at;
-      seenLogKeys.add(`${l.registrant_id || ''}_${name}_${pax}`);
-      records.push({
-        type: l.action === 'new_registration' ? 'Walk-in Reg' : 'Check-in',
-        isWalkin: l.action === 'new_registration',
-        name,
-        church,
-        adults,
-        children,
-        pax,
-        time,
-      });
-    });
+              cachedActivityLogs
+                .filter((l) => (l.usher_id === u.id || l.details?.usher_username === u.username) && l.action !== 'login')
+                .forEach((l) => {
+                  const name = l.registrants?.full_name || l.details?.names || l.details?.full_name || 'Door Entry';
+                  const adults = Number(l.details?.adults ?? l.details?.pax ?? 1);
+                  const children = Number(l.details?.children ?? 0);
+                  const pax = Math.max(1, Number(l.details?.pax ?? (adults + children)));
+                  const church = l.registrants?.church_affiliation || l.details?.church || l.details?.phone || 'General Fellowship';
+                  const time = l.created_at;
+                  seenLogKeys.add(`${l.registrant_id || ''}_${name}_${pax}`);
+                  records.push({
+                    type: l.action === 'new_registration' ? 'Walk-in Reg' : 'Check-in',
+                    isWalkin: l.action === 'new_registration',
+                    name,
+                    church,
+                    adults,
+                    children,
+                    pax,
+                    time,
+                  });
+                });
 
-  cachedCheckIns
-    .filter((ci) => ci.checked_in_by === u.id)
-    .forEach((ci) => {
-      const name = ci.registrants?.full_name || 'Door Attendee / Group';
-      const adults = Math.max(0, Number(ci.adults ?? 0));
-      const children = Math.max(0, Number(ci.children ?? 0));
-      const pax = Math.max(1, adults + children);
-      const key = `${ci.registrant_id || ''}_${name}_${pax}`;
-      if (!seenLogKeys.has(key)) {
-        records.push({
-          type: 'Check-in',
-          isWalkin: false,
-          name,
-          church: ci.registrants?.church_affiliation || ci.registrants?.category || 'General',
-          adults,
-          children,
-          pax,
-          time: ci.checked_in_at,
-        });
-      }
-    });
+              cachedCheckIns
+                .filter((ci) => ci.checked_in_by === u.id)
+                .forEach((ci) => {
+                  const name = ci.registrants?.full_name || 'Door Attendee / Group';
+                  const adults = Math.max(0, Number(ci.adults ?? 0));
+                  const children = Math.max(0, Number(ci.children ?? 0));
+                  const pax = Math.max(1, adults + children);
+                  const key = `${ci.registrant_id || ''}_${name}_${pax}`;
+                  if (!seenLogKeys.has(key)) {
+                    records.push({
+                      type: 'Check-in',
+                      isWalkin: false,
+                      name,
+                      church: ci.registrants?.church_affiliation || ci.registrants?.category || 'General',
+                      adults,
+                      children,
+                      pax,
+                      time: ci.checked_in_at,
+                    });
+                  }
+                });
 
   records.sort((a, b) => new Date(b.time) - new Date(a.time));
 
@@ -1038,14 +1045,14 @@ function renderUsherActivityLog() {
           ? '<span class="badge" style="background:#EFF6FF; color:#2563EB;"><i class="bi bi-person-plus-fill"></i> Walk-in Reg</span>'
           : '<span class="badge" style="background:#F1F5F9; color:#475569;"><i class="bi bi-box-arrow-in-right"></i> Login</span>');
 
-    const name = log.registrants?.full_name || log.details?.names || log.details?.full_name || log.details?.attendee_name || (log.action === 'login' ? `Usher: ${usherName}` : '—');
-    const a = log.details?.adults !== undefined ? Number(log.details.adults) : null;
-    const c = log.details?.children !== undefined ? Number(log.details.children) : null;
-    const totalP = log.details?.pax ?? log.details?.members ?? (a !== null ? a + (c ?? 0) : 1);
-    const headcount = log.action === 'login'
-      ? 'Session'
-      : (a !== null ? `${totalP} (${a}A · ${c ?? 0}C)` : `${totalP} pax`);
-    const details = log.registrants?.church_affiliation || log.details?.church || log.details?.church_affiliation || (log.action === 'login' ? 'Signed in to Door Station' : (log.details?.phone || 'General Fellowship'));
+                            const name = log.registrants?.full_name || log.details?.names || log.details?.full_name || log.details?.attendee_name || (log.action === 'login' ? `Usher: ${usherName}` : '—');
+                            const a = log.details?.adults !== undefined ? Number(log.details.adults) : null;
+                            const c = log.details?.children !== undefined ? Number(log.details.children) : null;
+                            const totalP = log.details?.pax ?? log.details?.members ?? (a !== null ? a + (c ?? 0) : 1);
+                            const headcount = log.action === 'login'
+                              ? 'Session'
+                              : (a !== null ? `${totalP} (${a}A · ${c ?? 0}C)` : `${totalP} pax`);
+                            const details = log.registrants?.church_affiliation || log.details?.church || log.details?.church_affiliation || (log.action === 'login' ? 'Signed in to Door Station' : (log.details?.phone || 'General Fellowship'));
 
     return `
       <tr class="audit-card-row">

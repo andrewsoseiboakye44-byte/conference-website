@@ -13,7 +13,7 @@ import {
   renderDailyAttendanceTable,
   exportDailyAttendanceCountsCsv,
   exportDailyAttendanceCountsExcel,
-} from './attendance-summary.js?v=4.0';
+} from './attendance-summary.js?v=4.2';
 
 let realtimeChannel = null;
 let resizeHandlerAttached = false;
@@ -94,13 +94,20 @@ async function refreshAll(showSkeletons = false) {
 }
 
 async function refreshDailyComparison() {
+  const panel = document.getElementById('dashboard-daily-attendance-panel');
   const tbody = document.getElementById('dash-daily-tbody');
-  if (!tbody) return;
+  if (!tbody || !panel) return;
   try {
-    cachedDailySummary = await fetchDailyAttendanceSummary();
+    cachedDailySummary = await fetchDailyAttendanceSummary({ usherOnly: true });
+    if (!cachedDailySummary || cachedDailySummary.days.length === 0) {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
     renderDailyAttendanceTable(tbody, cachedDailySummary);
   } catch (err) {
     console.warn('Could not load daily attendance comparison:', err);
+    panel.hidden = true;
   }
 }
 

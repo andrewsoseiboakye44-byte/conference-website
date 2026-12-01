@@ -24,7 +24,7 @@ async function fetchAllCheckIns() {
   while (true) {
     const { data, error } = await supabase
       .from('check_ins')
-      .select('adults, children, checked_in_at')
+      .select('adults, children, checked_in_by, checked_in_at')
       .order('checked_in_at', { ascending: true })
       .range(from, from + PAGE_SIZE - 1);
 
@@ -71,17 +71,32 @@ function buildScheduleLabelMap(conf) {
 }
 
 /**
- * Queries all check-ins and aggregates separate Adult, Children, and Total counts per day.
+ * Queries check-ins and aggregates separate Adult, Children, and Total counts per day.
+ * When usherOnly=true, strictly includes check-ins recorded by usher accounts only.
  */
-export async function fetchDailyAttendanceSummary(preloadedCheckIns = null) {
-  const [checkIns, confRes] = await Promise.all([
+export async function fetchDailyAttendanceSummary(optionsOrRows = null) {
+  const preloadedCheckIns = Array.isArray(optionsOrRows)
+    ? optionsOrRows
+    : (optionsOrRows?.preloadedCheckIns || null);
+  const usherOnly = !Array.isArray(optionsOrRows) && Boolean(optionsOrRows?.usherOnly);
+
+  const [rawCheckIns, confRes, ushersRes] = await Promise.all([
     preloadedCheckIns ? Promise.resolve(preloadedCheckIns) : fetchAllCheckIns(),
     supabase
       .from('conference_settings')
       .select('conference_name, start_date, end_date, schedule, daily_time')
       .limit(1)
       .maybeSingle(),
+    usherOnly
+      ? supabase.from('profiles').select('id').eq('role', 'usher')
+      : Promise.resolve({ data: null }),
   ]);
+
+  let checkIns = rawCheckIns || [];
+  if (usherOnly) {
+    const usherIds = new Set((ushersRes?.data || []).map((u) => u.id));
+    checkIns = checkIns.filter((ci) => ci.checked_in_by && usherIds.has(ci.checked_in_by));
+  }
 
   const conf = confRes?.data || null;
   const labelMap = buildScheduleLabelMap(conf);
