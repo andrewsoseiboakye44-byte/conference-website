@@ -71,14 +71,24 @@ function renderGrid() {
     return;
   }
 
-  grid.innerHTML = speakers.map((s) => `
+  grid.innerHTML = speakers.map((s, idx) => `
     <div class="speaker-admin-card">
-      <img src="${escapeHtml(s.photo_url || './assets/images/default-avatar.svg')}" alt="${escapeHtml(s.name)}" onerror="this.src='./assets/images/default-avatar.svg'" />
-      <p><strong>${escapeHtml(s.name)}</strong></p>
-      <p class="hint">${escapeHtml(s.title ?? '')}</p>
+      <div>
+        <div style="display: flex; justify-content: flex-end; margin-bottom: 4px;">
+          <span class="badge" style="background: #F1F5F9; color: #475569; font-size: 0.72rem; padding: 2px 8px;">#${Number(s.display_order ?? idx)}</span>
+        </div>
+        <img src="${escapeHtml(s.photo_url || './assets/images/default-avatar.svg')}" alt="${escapeHtml(s.name)}" onerror="this.src='./assets/images/default-avatar.svg'" />
+        <p style="font-size: 1.02rem; color: #0F172A; font-weight: 700;">${escapeHtml(s.name)}</p>
+        <p class="hint" style="font-size: 0.84rem; color: #2563EB; font-weight: 600;">${escapeHtml(s.title ?? 'Guest Minister')}</p>
+        ${s.bio ? `<p style="font-size: 0.8rem; color: #64748B; margin-top: 8px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">${escapeHtml(s.bio)}</p>` : ''}
+      </div>
       <div class="speaker-admin-card__actions">
-        <button type="button" class="btn btn--outline" data-edit="${s.id}">Edit</button>
-        <button type="button" class="btn btn--ghost" data-delete="${s.id}">Delete</button>
+        <button type="button" class="btn btn--outline btn--sm" data-edit="${s.id}">
+          <i class="bi bi-pencil-square"></i> <span>Edit</span>
+        </button>
+        <button type="button" class="btn btn--ghost btn--sm" data-delete="${s.id}" style="color: #DC2626;" title="Delete speaker">
+          <i class="bi bi-trash3"></i> <span>Delete</span>
+        </button>
       </div>
     </div>
   `).join('');

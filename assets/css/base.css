@@ -203,6 +203,18 @@ button {
   color: var(--color-primary);
 }
 
+.btn--danger {
+  background: #EF4444;
+  border-color: #EF4444;
+  color: #FFFFFF;
+}
+.btn--danger:hover {
+  background: #DC2626;
+  border-color: #DC2626;
+  color: #FFFFFF;
+  box-shadow: 0 4px 12px rgba(239, 68, 68, 0.3);
+}
+
 .btn--ghost {
   background: transparent;
   border-color: transparent;
@@ -284,6 +296,16 @@ button {
   min-height: 96px;
   padding: 12px 16px;
   resize: vertical;
+}
+
+.field select,
+.table-toolbar select {
+  padding-right: 38px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='%2364748B' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M1.646 4.646a.5.5 0 0 1 .708 0L8 10.293l5.646-5.647a.5.5 0 0 1 .708.708l-6 6a.5.5 0 0 1-.708 0l-6-6a.5.5 0 0 1 0-.708z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 14px 14px;
+  cursor: pointer;
 }
 
 .field input:focus,
@@ -494,6 +516,69 @@ button {
   background: var(--color-paper-dim);
   color: var(--color-text-muted);
   border: 1px solid var(--color-line);
+}
+
+/* Shared Layout & Input Utilities */
+.d-flex { display: flex; }
+.flex-wrap { flex-wrap: wrap; }
+.flex-nowrap { flex-wrap: nowrap; }
+.align-items-center { align-items: center; }
+.align-items-start { align-items: flex-start; }
+.justify-content-between { justify-content: space-between; }
+.justify-content-center { justify-content: center; }
+.justify-content-end { justify-content: flex-end; }
+.gap-1 { gap: 6px; }
+.gap-2 { gap: 10px; }
+.gap-3 { gap: 16px; }
+.ms-auto { margin-left: auto; }
+.me-1 { margin-right: 4px; }
+.p-0 { padding: 0 !important; }
+
+.text-primary { color: var(--color-primary); }
+.text-danger { color: var(--color-danger); }
+.text-warning { color: var(--color-accent-dark); }
+.text-success { color: var(--color-success); }
+
+.btn-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.input-with-toggle {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.input-with-toggle input {
+  padding-right: 46px;
+}
+
+.toggle-visibility {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.toggle-visibility:hover {
+  background: var(--color-paper-dim);
+  color: var(--color-ink);
 }
 
 /* Accessibility */

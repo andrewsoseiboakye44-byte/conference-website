@@ -15,11 +15,68 @@ let currentDetailsId = null;
 export async function initRegistrants() {
   await loadTable();
 
-  document.getElementById('registrant-search').addEventListener('input', debounce(loadTable, 300));
-  document.getElementById('filter-category').addEventListener('change', loadTable);
-  document.getElementById('filter-checkin').addEventListener('change', loadTable);
-  document.getElementById('filter-first-time').addEventListener('change', loadTable);
-  document.getElementById('export-csv-btn').addEventListener('click', exportCsv);
+  document.getElementById('registrant-search')?.addEventListener('input', debounce(loadTable, 300));
+  document.getElementById('filter-category')?.addEventListener('change', loadTable);
+  document.getElementById('filter-checkin')?.addEventListener('change', () => {
+    syncQuickChipsFromSelects();
+    loadTable();
+  });
+  document.getElementById('filter-first-time')?.addEventListener('change', () => {
+    syncQuickChipsFromSelects();
+    loadTable();
+  });
+  document.getElementById('export-csv-btn')?.addEventListener('click', exportCsv);
+
+  const refreshBtn = document.getElementById('refresh-registrants-btn');
+  if (refreshBtn) {
+    refreshBtn.addEventListener('click', async () => {
+      const icon = refreshBtn.querySelector('i');
+      icon?.classList.add('spin-animation');
+      try {
+        await loadTable();
+      } finally {
+        setTimeout(() => icon?.classList.remove('spin-animation'), 500);
+      }
+    });
+  }
+
+  document.getElementById('reset-registrant-filters-btn')?.addEventListener('click', () => {
+    const searchEl = document.getElementById('registrant-search');
+    const catEl = document.getElementById('filter-category');
+    const chkEl = document.getElementById('filter-checkin');
+    const ftEl = document.getElementById('filter-first-time');
+    if (searchEl) searchEl.value = '';
+    if (catEl) catEl.value = '';
+    if (chkEl) chkEl.value = '';
+    if (ftEl) ftEl.value = '';
+    syncQuickChipsFromSelects();
+    loadTable();
+  });
+
+  document.querySelectorAll('.reg-chip[data-reg-chip]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const mode = chip.dataset.regChip;
+      const chkEl = document.getElementById('filter-checkin');
+      const ftEl = document.getElementById('filter-first-time');
+      if (mode === 'all') {
+        if (chkEl) chkEl.value = '';
+        if (ftEl) ftEl.value = '';
+      } else if (mode === 'checked') {
+        if (chkEl) chkEl.value = 'true';
+        if (ftEl) ftEl.value = '';
+      } else if (mode === 'pending') {
+        if (chkEl) chkEl.value = 'false';
+        if (ftEl) ftEl.value = '';
+      } else if (mode === 'firsttime') {
+        if (chkEl) chkEl.value = '';
+        if (ftEl) ftEl.value = 'true';
+      }
+      syncQuickChipsFromSelects();
+      loadTable();
+    });
+  });
+
+  syncQuickChipsFromSelects();
 
   document.getElementById('manual-register-btn').addEventListener('click', () => {
     document.getElementById('manual-register-modal').showModal();
@@ -55,6 +112,65 @@ export async function initRegistrants() {
   });
 }
 
+function syncQuickChipsFromSelects() {
+  const chk = document.getElementById('filter-checkin')?.value || '';
+  const ft = document.getElementById('filter-first-time')?.value || '';
+  let activeChip = 'all';
+  if (ft === 'true' && !chk) activeChip = 'firsttime';
+  else if (chk === 'true' && !ft) activeChip = 'checked';
+  else if (chk === 'false' && !ft) activeChip = 'pending';
+  else if (ft || chk) activeChip = '';
+
+  document.querySelectorAll('.reg-chip[data-reg-chip]').forEach((chip) => {
+    chip.classList.toggle('reg-chip--active', chip.dataset.regChip === activeChip);
+  });
+}
+
+function updateFilterResetButton() {
+  const search = document.getElementById('registrant-search')?.value.trim() || '';
+  const category = document.getElementById('filter-category')?.value || '';
+  const checkedIn = document.getElementById('filter-checkin')?.value || '';
+  const firstTime = document.getElementById('filter-first-time')?.value || '';
+  const clearBtn = document.getElementById('reset-registrant-filters-btn');
+  if (clearBtn) {
+    clearBtn.hidden = !(search || category || checkedIn || firstTime);
+  }
+}
+
+function getInitials(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'A';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+async function refreshRegistrantsSummaryStats() {
+  try {
+    const { data, error } = await supabase
+      .from('registrants')
+      .select('is_checked_in, is_first_time, number_of_members, category');
+    if (error || !Array.isArray(data)) return;
+
+    const total = data.length;
+    const checkedIn = data.filter((r) => Boolean(r.is_checked_in)).length;
+    const pending = total - checkedIn;
+    const firstTimers = data.filter((r) => Boolean(r.is_first_time)).length;
+    const totalPax = data.reduce((sum, r) => sum + Math.max(1, Number(r.number_of_members) || 1), 0);
+
+    const setVal = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = val;
+    };
+    setVal('reg-stat-total', total.toLocaleString());
+    setVal('reg-stat-checkedin', checkedIn.toLocaleString());
+    setVal('reg-stat-pending', pending.toLocaleString());
+    setVal('reg-stat-firsttime', firstTimers.toLocaleString());
+    setVal('reg-stat-pax-hint', `${totalPax.toLocaleString()} expected attendee${totalPax === 1 ? '' : 's'}`);
+  } catch (err) {
+    console.warn('Could not load registrants KPI summary:', err);
+  }
+}
+
 function buildQuery() {
   const search = document.getElementById('registrant-search').value.trim();
   const category = document.getElementById('filter-category').value;
@@ -69,8 +185,8 @@ function buildQuery() {
       const hasDigits = /\d/.test(sanitized);
       const phone = hasDigits ? formatPhoneNumber(sanitized) : null;
       const orFilter = phone
-        ? `full_name.ilike.%${sanitized}%,church_affiliation.ilike.%${sanitized}%,contact_phone.ilike.%${phone}%`
-        : `full_name.ilike.%${sanitized}%,church_affiliation.ilike.%${sanitized}%`;
+        ? `full_name.ilike.%${sanitized}%,church_affiliation.ilike.%${sanitized}%,location.ilike.%${sanitized}%,contact_phone.ilike.%${phone}%`
+        : `full_name.ilike.%${sanitized}%,church_affiliation.ilike.%${sanitized}%,location.ilike.%${sanitized}%`;
       query = query.or(orFilter);
     }
   }
@@ -82,15 +198,34 @@ function buildQuery() {
 }
 
 async function loadTable() {
-  const { data, error } = await buildQuery();
+  updateFilterResetButton();
+  const countLabel = document.getElementById('registrants-count-label');
+  const [{ data, error }] = await Promise.all([
+    buildQuery(),
+    refreshRegistrantsSummaryStats(),
+  ]);
   const tbody = document.getElementById('registrants-tbody');
 
   if (error || !data) {
-    tbody.innerHTML = '<tr><td colspan="9">Could not load registrants.</td></tr>';
+    if (countLabel) countLabel.textContent = 'Unable to load records';
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; padding: 36px 20px; color: #DC2626;">Could not load registrants. Please try refreshing.</td></tr>';
     return;
   }
+
+  if (countLabel) {
+    countLabel.textContent = `Showing ${data.length} registrant${data.length === 1 ? '' : 's'}`;
+  }
+
   if (data.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="9">No registrants match these filters.</td></tr>';
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="7" style="text-align: center; padding: 44px 20px; color: #64748B;">
+          <i class="bi bi-people" style="font-size: 2rem; color: #CBD5E1; display: block; margin-bottom: 8px;"></i>
+          <div style="font-weight: 700; color: #334155; margin-bottom: 4px;">No registrants match these filters</div>
+          <div style="font-size: 0.84rem;">Try clearing your search or switching category filters.</div>
+        </td>
+      </tr>
+    `;
     return;
   }
 
@@ -98,40 +233,71 @@ async function loadTable() {
   data.forEach((r) => cachedRegistrants.set(r.id, r));
 
   tbody.innerHTML = data.map((r) => {
-    const churchName = r.church_affiliation || (r.category === 'church' ? r.full_name : '—');
+    const churchName = r.church_affiliation || (r.category === 'church' ? r.full_name : '');
+    const cat = (r.category || 'person').toLowerCase();
+    const avatarMod = cat === 'church' ? 'reg-avatar--church' : (cat === 'institution' ? 'reg-avatar--institution' : '');
+    const catBadgeMod = cat === 'church' ? 'reg-cat-badge--church' : (cat === 'institution' ? 'reg-cat-badge--institution' : '');
+    const catLabel = cat === 'person' ? 'Individual' : cat;
+    const pax = Number(r.number_of_members) > 1 ? Number(r.number_of_members) : null;
+
+    const subPills = [];
+    if (r.is_first_time) {
+      subPills.push('<span class="reg-pill-first"><i class="bi bi-star-fill"></i> First-Time</span>');
+    }
+    if (pax) {
+      subPills.push(`<span class="reg-pill-pax"><i class="bi bi-people-fill"></i> ${pax} members</span>`);
+    }
+    if (r.invited_by) {
+      subPills.push(`<span>Invited by ${escapeHtml(r.invited_by)}</span>`);
+    }
+
     return `
     <tr data-id="${r.id}" class="registrant-row">
-      <td class="reg-cell-name" data-label="Attendee Name">
-        <div class="reg-name-wrapper">
-          <strong class="view-registrant-link text-primary" data-id="${r.id}" style="cursor: pointer; text-decoration: underline dotted;" title="View attendee details">
-            ${escapeHtml(r.full_name)}
-          </strong>
+      <td class="reg-cell-name" data-label="Attendee">
+        <div class="reg-name-wrapper reg-attendee-cell">
+          <span class="reg-avatar ${avatarMod}" aria-hidden="true">${escapeHtml(getInitials(r.full_name))}</span>
+          <div class="reg-name-stack">
+            <strong class="view-registrant-link" data-id="${r.id}" title="View attendee details">
+              ${escapeHtml(r.full_name)}
+            </strong>
+            ${subPills.length > 0 ? `<div class="reg-submeta">${subPills.join('')}</div>` : ''}
+          </div>
           <span class="badge mobile-only-status ${r.is_checked_in ? 'badge--yes' : 'badge--no'}">
             <i class="bi ${r.is_checked_in ? 'bi-check-circle-fill' : 'bi-clock'}"></i>
             ${r.is_checked_in ? 'Checked in' : 'Not yet'}
           </span>
         </div>
       </td>
-      <td class="reg-cell-category" data-label="Category"><span class="badge" style="text-transform: capitalize;">${escapeHtml(r.category)}</span></td>
-      <td class="reg-cell-church" data-label="Church">${escapeHtml(churchName)}</td>
-      <td class="reg-cell-phone" data-label="Phone"><a href="tel:${escapeHtml(r.contact_phone)}" style="color: inherit; text-decoration: none; font-family: monospace;">${escapeHtml(r.contact_phone)}</a></td>
-      <td class="reg-cell-location" data-label="Location">${escapeHtml(r.location ?? '—')}</td>
-      <td class="reg-cell-invited" data-label="Invited By">${escapeHtml(r.invited_by ?? '—')}</td>
-      <td class="reg-cell-firsttime" data-label="First-time">${r.is_first_time ? '<span class="badge badge--yes">Yes</span>' : '—'}</td>
-      <td class="reg-cell-status" data-label="Attendance Status"><span class="badge ${r.is_checked_in ? 'badge--yes' : 'badge--no'}">${r.is_checked_in ? 'Checked in' : 'Not yet'}</span></td>
-      <td class="reg-cell-actions" data-label="Actions">
-        <div class="d-flex align-items-center gap-1 reg-actions-container" style="flex-wrap: nowrap;">
-          <button class="btn btn--outline btn--sm toggle-checkin" data-id="${r.id}" data-checked="${r.is_checked_in}" title="${r.is_checked_in ? 'Undo attendance check-in' : 'Mark as checked in'}" style="padding: 4px 10px; font-size: 0.78rem; white-space: nowrap;">
+      <td class="reg-cell-category" data-label="Category">
+        <span class="reg-cat-badge ${catBadgeMod}">${escapeHtml(catLabel)}</span>
+      </td>
+      <td class="reg-cell-church" data-label="Church">
+        ${churchName ? `<span style="font-weight: 500; color: #0F172A;">${escapeHtml(churchName)}</span>` : '<span style="color: #94A3B8;">—</span>'}
+      </td>
+      <td class="reg-cell-phone" data-label="Phone">
+        <a href="tel:${escapeHtml(r.contact_phone)}" class="reg-phone-link">${escapeHtml(r.contact_phone)}</a>
+      </td>
+      <td class="reg-cell-location" data-label="Location">
+        ${r.location ? escapeHtml(r.location) : '<span style="color: #94A3B8;">—</span>'}
+      </td>
+      <td class="reg-cell-status" data-label="Attendance Status">
+        <span class="badge ${r.is_checked_in ? 'badge--yes' : 'badge--no'}">
+          <i class="bi ${r.is_checked_in ? 'bi-check-circle-fill' : 'bi-clock'}"></i>
+          ${r.is_checked_in ? 'Checked in' : 'Not yet'}
+        </span>
+      </td>
+      <td class="reg-cell-actions" data-label="Actions" style="text-align: right;">
+        <div class="reg-actions-container">
+          <button type="button" class="btn btn--outline btn--sm toggle-checkin" data-id="${r.id}" data-checked="${r.is_checked_in}" title="${r.is_checked_in ? 'Undo attendance check-in' : 'Mark as checked in'}">
             <i class="bi ${r.is_checked_in ? 'bi-arrow-counterclockwise' : 'bi-check2'}"></i>
             <span>${r.is_checked_in ? 'Undo' : 'Check in'}</span>
           </button>
-          <button class="btn btn--outline btn--sm view-registrant-btn" data-id="${r.id}" title="View all attendee details" style="padding: 4px 8px; font-size: 0.78rem; color: #2563EB; white-space: nowrap;">
-            <i class="bi bi-eye-fill"></i>
+          <button type="button" class="btn btn--outline btn--sm view-registrant-btn" data-id="${r.id}" title="View all attendee details">
+            <i class="bi bi-eye"></i>
             <span>Details</span>
           </button>
-          <button class="btn btn--outline btn--sm delete-registrant-btn" data-id="${r.id}" data-name="${escapeHtml(r.full_name)}" title="Delete registrant and details" style="padding: 4px 10px; font-size: 0.78rem; color: #DC2626; border-color: #F87171; background: #FEF2F2; font-weight: 700; white-space: nowrap;">
-            <i class="bi bi-trash3-fill"></i>
-            <span>Delete</span>
+          <button type="button" class="btn btn--outline btn--sm delete-registrant-btn" data-id="${r.id}" data-name="${escapeHtml(r.full_name)}" title="Delete registrant" aria-label="Delete ${escapeHtml(r.full_name)}">
+            <i class="bi bi-trash3"></i>
           </button>
         </div>
       </td>

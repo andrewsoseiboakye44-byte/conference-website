@@ -272,7 +272,7 @@ function renderCampaignCards() {
           ` : ''}
         </div>
 
-        <div style="margin-top: 14px; pt-2; border-top: 1px solid #F1F5F9; padding-top: 12px;">
+        <div style="margin-top: 14px; border-top: 1px solid #F1F5F9; padding-top: 14px;">
           <button class="btn btn--primary btn--block" data-send="${c.type}">
             <i class="bi bi-send-fill"></i> Send Broadcast
           </button>

@@ -8,8 +8,8 @@
   <link rel="icon" type="image/png" href="./favicon.png" />
   <link rel="apple-touch-icon" href="./assets/images/logo.png" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
-  <link rel="stylesheet" href="./assets/css/base.css?v=4.1" />
-  <link rel="stylesheet" href="./assets/css/admin.css?v=4.1" />
+  <link rel="stylesheet" href="./assets/css/base.css?v=4.3" />
+  <link rel="stylesheet" href="./assets/css/admin.css?v=4.3" />
 </head>
 
 <body class="admin-body">
@@ -56,7 +56,10 @@
       <div class="admin-sidebar__brand">
         <div class="admin-sidebar__brand-main">
           <img src="./assets/images/logo.png" alt="GWC Logo" class="admin-sidebar__logo-img" />
-          <span>GET-WISDOM Admin</span>
+          <div class="admin-sidebar__brand-text">
+            <span class="admin-sidebar__brand-title">GET-WISDOM</span>
+            <span class="admin-sidebar__brand-sub">Admin Console</span>
+          </div>
         </div>
         <button type="button" class="admin-sidebar__close-btn" id="sidebar-close-btn"
           aria-label="Close navigation menu">
@@ -64,10 +67,13 @@
         </button>
       </div>
       <nav class="admin-nav">
+        <div class="admin-nav__group-label">Overview</div>
         <button class="admin-nav__item admin-nav__item--active" data-view="dashboard" aria-current="page">
           <i class="bi bi-speedometer2"></i>
           <span>Dashboard</span>
         </button>
+
+        <div class="admin-nav__group-label">Event &amp; Attendees</div>
         <button class="admin-nav__item" data-view="conference-info">
           <i class="bi bi-calendar2-range-fill"></i>
           <span>Conference Info</span>
@@ -80,6 +86,8 @@
           <i class="bi bi-people-fill"></i>
           <span>Registrants</span>
         </button>
+
+        <div class="admin-nav__group-label">Outreach &amp; SMS</div>
         <button class="admin-nav__item" data-view="invite">
           <i class="bi bi-envelope-paper-heart-fill"></i>
           <span>Invite Contacts</span>
@@ -96,15 +104,24 @@
           <i class="bi bi-hdd-network-fill"></i>
           <span>SMS Gateway</span>
         </button>
+
+        <div class="admin-nav__group-label">Administration</div>
         <button class="admin-nav__item" data-view="users">
           <i class="bi bi-person-gear"></i>
           <span>Manage Users</span>
         </button>
       </nav>
-      <button class="admin-nav__item admin-nav__item--logout" id="logout-btn">
-        <i class="bi bi-box-arrow-right"></i>
-        <span>Sign out</span>
-      </button>
+      <div class="admin-sidebar__footer">
+        <a href="./index.html" target="_blank" rel="noopener" class="admin-nav__item admin-nav__item--portal">
+          <i class="bi bi-globe2"></i>
+          <span>Public Portal</span>
+          <i class="bi bi-arrow-up-right admin-nav__ext-icon"></i>
+        </a>
+        <button class="admin-nav__item admin-nav__item--logout" id="logout-btn">
+          <i class="bi bi-box-arrow-right"></i>
+          <span>Sign out</span>
+        </button>
+      </div>
     </aside>
 
     <!-- ============ Mobile Top App Bar ============ -->
@@ -143,13 +160,14 @@
             <span class="pulse-dot"></span>
             <span id="system-status-text">System Online</span>
           </div>
+          <span class="admin-header-bar__divider" aria-hidden="true"></span>
           <div class="admin-header-bar__greeting">
-            <span>Welcome back, </span>
+            <span>Signed in as </span>
             <strong id="admin-user-display">Administrator</strong>
           </div>
         </div>
         <div class="admin-header-bar__right">
-          <span class="admin-header-bar__date" id="admin-header-date"></span>
+          <span class="admin-header-bar__date"><i class="bi bi-calendar3"></i> <span id="admin-header-date"></span></span>
           <a href="./index.html" target="_blank" rel="noopener" class="btn btn--outline btn--sm admin-header-bar__link"
             title="Open Public Registration Site in New Tab">
             <i class="bi bi-box-arrow-up-right"></i>
@@ -161,7 +179,10 @@
       <!-- DASHBOARD VIEW -->
       <section class="admin-view admin-view--active" id="view-dashboard">
         <div class="admin-view-header">
-          <h1>Dashboard Overview</h1>
+          <div>
+            <h1>Dashboard Overview</h1>
+            <p class="admin-view-subtitle">Real-time registrations, door attendance, and 14-day growth analytics.</p>
+          </div>
           <div class="d-flex gap-2">
             <button class="btn btn--outline btn--sm" id="refresh-dashboard-btn" type="button"
               title="Refresh Dashboard Data">
@@ -534,8 +555,11 @@
       <!-- SPEAKERS VIEW -->
       <section class="admin-view" id="view-speakers">
         <div class="admin-view-header">
-          <h1>Manage Keynote Speakers</h1>
-          <button class="btn btn--primary" id="add-speaker-btn">
+          <div>
+            <h1>Manage Keynote Speakers</h1>
+            <p class="admin-view-subtitle">Add, order, and update minister profiles featured on the public conference page.</p>
+          </div>
+          <button class="btn btn--primary" id="add-speaker-btn" type="button">
             <i class="bi bi-plus-circle-fill"></i>
             <span>Add Speaker</span>
           </button>
@@ -548,69 +572,135 @@
       <!-- REGISTRANTS VIEW -->
       <section class="admin-view" id="view-registrants">
         <div class="admin-view-header">
-          <h1>Registered Attendees</h1>
-          <div class="d-flex gap-2">
-            <button class="btn btn--outline" id="export-csv-btn">
+          <div>
+            <h1>Registered Attendees</h1>
+            <p class="admin-view-subtitle">Search, filter, check in, and export conference registrations across all categories.</p>
+          </div>
+          <div class="d-flex gap-2 flex-wrap">
+            <button class="btn btn--outline btn--sm" id="refresh-registrants-btn" type="button" title="Refresh registrants list">
+              <i class="bi bi-arrow-clockwise"></i>
+              <span>Refresh</span>
+            </button>
+            <button class="btn btn--outline btn--sm" id="export-csv-btn" type="button">
               <i class="bi bi-file-earmark-arrow-down-fill"></i>
               <span>Export CSV</span>
             </button>
-            <button class="btn btn--cta" id="manual-register-btn">
+            <button class="btn btn--cta btn--sm" id="manual-register-btn" type="button">
               <i class="bi bi-person-plus-fill"></i>
               <span>Manual Registration</span>
             </button>
           </div>
         </div>
-        <div class="table-toolbar">
-          <input type="text" id="registrant-search" placeholder="Search name, church, or phone…" />
-          <select id="filter-category">
-            <option value="">All Categories</option>
-            <option value="person">Individual / Group</option>
-            <option value="institution">Institution</option>
-            <option value="church">Church</option>
-          </select>
-          <select id="filter-checkin">
-            <option value="">All Check-in Status</option>
-            <option value="true">Checked In</option>
-            <option value="false">Not Checked In</option>
-          </select>
-          <select id="filter-first-time">
-            <option value="">First-Time: Any</option>
-            <option value="true">First-Time Only</option>
-          </select>
+
+        <!-- Registrants KPI Summary Strip -->
+        <div class="stat-grid" id="registrants-stats-grid" style="margin-bottom: 22px;">
+          <div class="stat-card">
+            <div class="d-flex align-items-center justify-content-between">
+              <span class="stat-card__label">Total Registrants</span>
+              <div class="stat-icon" style="background: #EFF6FF; color: #2563EB;"><i class="bi bi-people-fill"></i></div>
+            </div>
+            <div class="stat-card__value" id="reg-stat-total">—</div>
+            <div class="stat-card__hint" id="reg-stat-pax-hint">All categories combined</div>
+          </div>
+
+          <div class="stat-card">
+            <div class="d-flex align-items-center justify-content-between">
+              <span class="stat-card__label">Checked In</span>
+              <div class="stat-icon" style="background: #ECFDF5; color: #10B981;"><i class="bi bi-check-circle-fill"></i></div>
+            </div>
+            <div class="stat-card__value" id="reg-stat-checkedin">—</div>
+            <div class="stat-card__hint">Admitted at conference</div>
+          </div>
+
+          <div class="stat-card">
+            <div class="d-flex align-items-center justify-content-between">
+              <span class="stat-card__label">Awaiting Arrival</span>
+              <div class="stat-icon" style="background: #F1F5F9; color: #475569;"><i class="bi bi-clock-history"></i></div>
+            </div>
+            <div class="stat-card__value" id="reg-stat-pending">—</div>
+            <div class="stat-card__hint">Not yet checked in</div>
+          </div>
+
+          <div class="stat-card">
+            <div class="d-flex align-items-center justify-content-between">
+              <span class="stat-card__label">First-Time Guests</span>
+              <div class="stat-icon" style="background: #FFFBEB; color: #D97706;"><i class="bi bi-star-fill"></i></div>
+            </div>
+            <div class="stat-card__value" id="reg-stat-firsttime">—</div>
+            <div class="stat-card__hint">Marked for welcome team</div>
+          </div>
         </div>
-        <div class="table-wrap">
-          <table class="data-table" id="registrants-table">
-            <thead>
-              <tr>
-                <th>Attendee Name</th>
-                <th>Category</th>
-                <th>Church</th>
-                <th>Phone</th>
-                <th>Location</th>
-                <th>Invited By</th>
-                <th>First-time</th>
-                <th>Status</th>
-                <th style="min-width: 250px;">Actions</th>
-              </tr>
-            </thead>
-            <tbody id="registrants-tbody">
-              <tr>
-                <td colspan="9">
-                  <div class="skeleton skeleton-text" style="height: 1.5rem;"></div>
-                </td>
-              </tr>
-              <tr>
-                <td colspan="9">
-                  <div class="skeleton skeleton-text" style="height: 1.5rem;"></div>
-                </td>
-              </tr>
-              <tr>
-                <td colspan="9">
-                  <div class="skeleton skeleton-text" style="height: 1.5rem;"></div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+
+        <!-- Unified Table Surface: Toolbar + Quick Chips + Table -->
+        <div class="table-panel">
+          <div class="table-toolbar">
+            <div class="toolbar-search-wrap">
+              <i class="bi bi-search"></i>
+              <input type="text" id="registrant-search" placeholder="Search name, church, location, or phone…" />
+            </div>
+            <select id="filter-category" aria-label="Filter by Category">
+              <option value="">All Categories</option>
+              <option value="person">Individual / Group</option>
+              <option value="institution">Institution</option>
+              <option value="church">Church</option>
+            </select>
+            <select id="filter-checkin" aria-label="Filter by Check-in Status">
+              <option value="">All Check-in Status</option>
+              <option value="true">Checked In</option>
+              <option value="false">Not Checked In</option>
+            </select>
+            <select id="filter-first-time" aria-label="Filter First-Time Guests">
+              <option value="">First-Time: Any</option>
+              <option value="true">First-Time Only</option>
+            </select>
+            <button type="button" class="btn btn--ghost btn--sm" id="reset-registrant-filters-btn" hidden>
+              <i class="bi bi-x-circle"></i>
+              <span>Clear</span>
+            </button>
+          </div>
+
+          <div class="table-meta-bar">
+            <div class="reg-quick-chips" role="group" aria-label="Quick filters">
+              <button type="button" class="reg-chip reg-chip--active" data-reg-chip="all">All</button>
+              <button type="button" class="reg-chip" data-reg-chip="checked">Checked In</button>
+              <button type="button" class="reg-chip" data-reg-chip="pending">Awaiting Arrival</button>
+              <button type="button" class="reg-chip" data-reg-chip="firsttime">First-Time Only</button>
+            </div>
+            <span id="registrants-count-label" style="font-weight: 600; color: #475569;">Loading attendees…</span>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table" id="registrants-table">
+              <thead>
+                <tr>
+                  <th>Attendee</th>
+                  <th>Category</th>
+                  <th>Church</th>
+                  <th>Phone</th>
+                  <th>Location</th>
+                  <th>Status</th>
+                  <th style="text-align: right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="registrants-tbody">
+                <tr>
+                  <td colspan="7">
+                    <div class="skeleton skeleton-text" style="height: 1.5rem;"></div>
+                  </td>
+                </tr>
+                <tr>
+                  <td colspan="7">
+                    <div class="skeleton skeleton-text" style="height: 1.5rem;"></div>
+                  </td>
+                </tr>
+                <tr>
+                  <td colspan="7">
+                    <div class="skeleton skeleton-text" style="height: 1.5rem;"></div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -959,7 +1049,10 @@
           </div>
 
           <div class="table-toolbar">
-            <input type="text" id="contact-search" placeholder="Search name or phone number…" />
+            <div class="toolbar-search-wrap">
+              <i class="bi bi-search"></i>
+              <input type="text" id="contact-search" placeholder="Search name or phone number…" />
+            </div>
             <select id="contact-filter-status">
               <option value="">All Statuses</option>
               <option value="converted">Registered / Converted Only</option>
@@ -1029,7 +1122,10 @@
       <!-- SMS CAMPAIGNS VIEW -->
       <section class="admin-view" id="view-campaigns">
         <div class="admin-view-header">
-          <h1>SMS Campaigns &amp; Notifications</h1>
+          <div>
+            <h1>SMS Campaigns &amp; Notifications</h1>
+            <p class="admin-view-subtitle">Broadcast announcements, reminders, livestream alerts, and thank-you notes to selected audiences.</p>
+          </div>
         </div>
         <div class="campaign-grid" id="campaign-grid"></div>
         <div class="panel">
@@ -1053,7 +1149,10 @@
       <!-- SMS GATEWAY SETTINGS VIEW -->
       <section class="admin-view" id="view-gateway">
         <div class="admin-view-header">
-          <h1>SMS Gateway Configuration</h1>
+          <div>
+            <h1>SMS Gateway Configuration</h1>
+            <p class="admin-view-subtitle">Configure your active SMS provider credentials, sender ID, and test live delivery.</p>
+          </div>
         </div>
 
         <div class="panel" style="margin-bottom: 24px;">
@@ -2021,7 +2120,7 @@
     </div>
   </dialog>
 
-  <script type="module" src="./assets/js/admin/main.js?v=4.2"></script>
+  <script type="module" src="./assets/js/admin/main.js?v=4.3"></script>
 </body>
 
 </html>
