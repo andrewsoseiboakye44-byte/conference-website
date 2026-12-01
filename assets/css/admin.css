@@ -210,22 +210,26 @@
 }
 
 .admin-shell {
-  display: flex;
+  display: block;
   min-height: 100vh;
+  padding-left: 266px;
 }
 
 /* ---------- Sidebar ---------- */
 .admin-sidebar {
   width: 266px;
-  flex-shrink: 0;
   background: linear-gradient(180deg, #0B1222 0%, #0F172A 58%, #111C33 100%);
   color: #FFFFFF;
   display: flex;
   flex-direction: column;
   padding: 20px 0 16px;
-  position: sticky;
+  position: fixed;
   top: 0;
+  left: 0;
+  bottom: 0;
   height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
   z-index: 50;
   border-right: 1px solid rgba(255, 255, 255, 0.06);
   box-shadow: 4px 0 24px rgba(15, 23, 42, 0.08);
@@ -457,6 +461,9 @@
 }
 
 @media (max-width: 1220px) and (min-width: 993px) {
+  .admin-shell {
+    padding-left: 236px;
+  }
   .admin-sidebar {
     width: 236px;
   }
@@ -1633,6 +1640,7 @@
   .admin-shell {
     display: block !important;
     min-height: 100vh;
+    padding-left: 0 !important;
     padding-bottom: 0 !important;
     overflow-x: hidden;
   }
