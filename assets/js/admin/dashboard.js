@@ -117,6 +117,15 @@ function startOfToday() {
   return d.toISOString();
 }
 
+async function fetchUsherAccountIds() {
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('id')
+    .eq('role', 'usher');
+  if (error || !Array.isArray(data)) return [];
+  return data.map((u) => u.id).filter(Boolean);
+}
+
 async function refreshStats(showSkeletons = false) {
   const statGrid = document.getElementById('stat-grid');
   if (!statGrid) return;
@@ -137,9 +146,17 @@ async function refreshStats(showSkeletons = false) {
   let newToday = 0;
 
   try {
+    const usherIds = await fetchUsherAccountIds();
+
     const [regRes, checkInRes, newTodayRes] = await Promise.all([
       supabase.from('registrants').select('id', { count: 'exact', head: true }),
-      supabase.from('check_ins').select('adults, children').gte('checked_in_at', startOfToday()),
+      usherIds.length > 0
+        ? supabase
+            .from('check_ins')
+            .select('adults, children, checked_in_by')
+            .in('checked_in_by', usherIds)
+            .gte('checked_in_at', startOfToday())
+        : Promise.resolve({ data: [], error: null }),
       supabase.from('registrants').select('id', { count: 'exact', head: true }).gte('created_at', startOfToday()),
     ]);
 
@@ -160,10 +177,13 @@ async function refreshStats(showSkeletons = false) {
   }
 
   const rate = totalRegistered > 0 ? Math.min(100, Math.round((checkedInToday / totalRegistered) * 100)) : 0;
+  const checkedInHint = checkedInToday > 0
+    ? `${adultsToday.toLocaleString()} Adults · ${childrenToday.toLocaleString()} Children`
+    : 'Awaiting usher door recordings';
 
   const stats = [
     { label: 'Total Registered', value: totalRegistered.toLocaleString(), hint: 'All categories combined', icon: 'bi-people-fill', color: '#2563EB', bg: '#EFF6FF' },
-    { label: 'Checked-In Today', value: checkedInToday.toLocaleString(), hint: `${adultsToday.toLocaleString()} Adults · ${childrenToday.toLocaleString()} Children`, icon: 'bi-person-check-fill', color: '#10B981', bg: '#ECFDF5' },
+    { label: 'Checked-In Today', value: checkedInToday.toLocaleString(), hint: checkedInHint, icon: 'bi-person-check-fill', color: '#10B981', bg: '#ECFDF5' },
     { label: 'Check-in Rate', value: `${rate}%`, hint: 'Today vs registered', icon: 'bi-pie-chart-fill', color: '#8B5CF6', bg: '#F5F3FF' },
     { label: 'New Today', value: newToday.toLocaleString(), hint: 'Registered today', icon: 'bi-person-plus-fill', color: '#F59E0B', bg: '#FEF3C7' },
   ];
@@ -195,17 +215,21 @@ async function refreshActivity(showSkeletons = false) {
   }
 
   try {
-    const { data, error } = await supabase
-      .from('check_ins')
-      .select('id, adults, children, sex, checked_in_at, registrants(full_name)')
-      .order('checked_in_at', { ascending: false })
-      .limit(6);
+    const usherIds = await fetchUsherAccountIds();
+    const { data, error } = usherIds.length > 0
+      ? await supabase
+          .from('check_ins')
+          .select('id, adults, children, sex, checked_in_by, checked_in_at, registrants(full_name)')
+          .in('checked_in_by', usherIds)
+          .order('checked_in_at', { ascending: false })
+          .limit(6)
+      : { data: [], error: null };
 
     if (error || !data || data.length === 0) {
       container.innerHTML = `
         <div style="text-align: center; padding: 28px 16px; color: #94A3B8;">
           <i class="bi bi-inbox" style="font-size: 2rem; display: block; margin-bottom: 8px; opacity: 0.6;"></i>
-          <p style="margin: 0; font-size: 0.9rem; font-weight: 500;">No check-ins recorded yet today.</p>
+          <p style="margin: 0; font-size: 0.9rem; font-weight: 500;">No usher check-ins recorded yet.</p>
         </div>
       `;
       return;

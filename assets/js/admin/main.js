@@ -9,7 +9,7 @@
 
 import { requireRole, signOut } from '../auth.js';
 import '../utils.js';
-import { initDashboard } from './dashboard.js?v=4.2';
+import { initDashboard } from './dashboard.js?v=4.4';
 import { initConferenceInfo } from './conference-info.js';
 import { initSpeakers } from './speakers.js?v=4.3';
 import { initRegistrants } from './registrants.js?v=4.3';
