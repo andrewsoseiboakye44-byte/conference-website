@@ -9,11 +9,18 @@
 
 import { supabase, SUPABASE_URL, SUPABASE_ANON_KEY } from '../config.js';
 import { showToast, formatDate, formatTime, escapeHtml } from '../utils.js';
+import {
+  fetchDailyAttendanceSummary,
+  renderDailyAttendanceTable,
+  exportDailyAttendanceCountsCsv,
+  exportDailyAttendanceCountsExcel,
+} from './attendance-summary.js?v=4.0';
 
 let cachedUshers = [];
 let cachedCheckIns = [];
 let cachedActivityLogs = [];
 let cachedUsherRegistrants = [];
+let cachedUsersDailySummary = null;
 let hasPasscodeColumn = true;
 
 let activePasswordUsher = null;
@@ -48,6 +55,12 @@ export async function refreshUsersWorkspace() {
   renderUshersTable();
   populateAuditUsherFilter();
   renderUsherActivityLog();
+  try {
+    cachedUsersDailySummary = await fetchDailyAttendanceSummary(cachedCheckIns);
+    renderDailyAttendanceTable(document.getElementById('users-daily-tbody'), cachedUsersDailySummary);
+  } catch (err) {
+    console.warn('Could not load daily summary inside users view:', err);
+  }
 }
 
 function bindUserFormAndModals() {
@@ -134,6 +147,18 @@ function bindUserFormAndModals() {
     filterAction.addEventListener('change', renderUsherActivityLog);
   }
 
+  // Daily Attendance Counts-Only Export buttons
+  const dailyCsvBtn = document.getElementById('users-export-daily-csv-btn');
+  if (dailyCsvBtn && !dailyCsvBtn.dataset.bound) {
+    dailyCsvBtn.dataset.bound = 'true';
+    dailyCsvBtn.addEventListener('click', () => exportDailyAttendanceCountsCsv(cachedUsersDailySummary));
+  }
+  const dailyExcelBtn = document.getElementById('users-export-daily-excel-btn');
+  if (dailyExcelBtn && !dailyExcelBtn.dataset.bound) {
+    dailyExcelBtn.dataset.bound = 'true';
+    dailyExcelBtn.addEventListener('click', () => exportDailyAttendanceCountsExcel(cachedUsersDailySummary));
+  }
+
   // Usher Records Modal Events
   const recordsModal = document.getElementById('usher-records-modal');
   document.getElementById('usher-records-close-x')?.addEventListener('click', () => recordsModal?.close());
@@ -213,6 +238,8 @@ function getUsherStatsMap() {
 
   cachedUshers.forEach((u) => {
     stats.set(u.id, {
+      adults: 0,
+      children: 0,
       headcount: 0,
       checkins: 0,
       walkins: 0,
@@ -220,12 +247,15 @@ function getUsherStatsMap() {
     });
   });
 
-  // Aggregate check-ins per usher
+  // Aggregate check-ins per usher (separate adults and children)
   cachedCheckIns.forEach((ci) => {
     if (!ci.checked_in_by || !usherIds.has(ci.checked_in_by)) return;
     const s = stats.get(ci.checked_in_by);
-    const pax = Math.max(1, (Number(ci.adults) || 1) + (Number(ci.children) || 0));
-    s.headcount += pax;
+    const a = Math.max(0, Number(ci.adults ?? 0));
+    const c = Math.max(0, Number(ci.children ?? 0));
+    s.adults += a;
+    s.children += c;
+    s.headcount += a + c;
     s.checkins += 1;
     if (!s.lastActiveAt || new Date(ci.checked_in_at) > new Date(s.lastActiveAt)) {
       s.lastActiveAt = ci.checked_in_at;
@@ -239,7 +269,7 @@ function getUsherStatsMap() {
     s.walkins += 1;
   });
 
-  // Also check activity logs for lastActiveAt or unattributed walkins/checkins
+  // Also check activity logs for lastActiveAt
   cachedActivityLogs.forEach((log) => {
     if (!log.usher_id || !usherIds.has(log.usher_id)) return;
     const s = stats.get(log.usher_id);
@@ -256,12 +286,12 @@ function renderEventSummaryCards() {
   const totalAccounts = cachedUshers.length;
   const activeAccounts = cachedUshers.filter((u) => u.is_active).length;
 
-  // Summarize ALL usher records across the event (including any historical deleted ushers from usher_activity_log/registered_via='usher')
+  let totalAdults = 0;
+  let totalChildren = 0;
   let totalEventHeadcount = 0;
   let totalCheckInEntries = 0;
 
   if (cachedCheckIns.length > 0) {
-    // Count check-ins recorded by ushers (anyone not explicitly non-usher, or tracked in usher_activity_log / usherIds)
     const usherActivityRegIds = new Set(
       cachedActivityLogs.filter((l) => l.registrant_id).map((l) => l.registrant_id)
     );
@@ -271,18 +301,24 @@ function renderEventSummaryCards() {
         (ci.registrant_id && usherActivityRegIds.has(ci.registrant_id));
 
       if (byUsher || cachedActivityLogs.length === 0) {
-        const pax = Math.max(1, (Number(ci.adults) || 1) + (Number(ci.children) || 0));
-        totalEventHeadcount += pax;
+        const a = Math.max(0, Number(ci.adults ?? 0));
+        const c = Math.max(0, Number(ci.children ?? 0));
+        totalAdults += a;
+        totalChildren += c;
+        totalEventHeadcount += a + c;
         totalCheckInEntries += 1;
       }
     });
   }
 
-  // Fallback / reconcile with activity log if check_ins had no usher link
   const activityCheckIns = cachedActivityLogs.filter((l) => l.action === 'check_in' || l.action === 'new_registration');
   if (totalCheckInEntries === 0 && activityCheckIns.length > 0) {
     activityCheckIns.forEach((l) => {
-      totalEventHeadcount += Math.max(1, Number(l.details?.pax) || 1);
+      const a = Number(l.details?.adults ?? l.details?.pax ?? 1);
+      const c = Number(l.details?.children ?? 0);
+      totalAdults += a;
+      totalChildren += c;
+      totalEventHeadcount += a + c;
       totalCheckInEntries += 1;
     });
   }
@@ -300,6 +336,9 @@ function renderEventSummaryCards() {
 
   const elHeadcount = document.getElementById('usher-sum-headcount');
   if (elHeadcount) elHeadcount.textContent = totalEventHeadcount.toLocaleString();
+
+  const elSplitHint = document.getElementById('usher-sum-split-hint');
+  if (elSplitHint) elSplitHint.textContent = `${totalAdults.toLocaleString()} Adults · ${totalChildren.toLocaleString()} Children`;
 
   const elCheckins = document.getElementById('usher-sum-checkins');
   if (elCheckins) elCheckins.textContent = totalCheckInEntries.toLocaleString();
@@ -352,7 +391,7 @@ function renderUshersTable() {
         <td class="usher-cell-summary" data-label="Event Records">
           <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
             <span class="badge" style="background: #ECFDF5; color: #047857; font-weight: 800;">
-              ${s.headcount} pax
+              ${s.headcount} Total (${s.adults}A · ${s.children}C)
             </span>
             <span class="badge" style="background: #EFF6FF; color: #1D4ED8; font-weight: 700;">
               ${s.checkins} check-in${s.checkins === 1 ? '' : 's'}
@@ -445,7 +484,7 @@ function openUsherRecordsModal(usherId) {
   const listEl = document.getElementById('usher-records-list');
 
   const statsMap = getUsherStatsMap();
-  const s = statsMap.get(u.id) || { headcount: 0, checkins: 0, walkins: 0, lastActiveAt: null };
+  const s = statsMap.get(u.id) || { adults: 0, children: 0, headcount: 0, checkins: 0, walkins: 0, lastActiveAt: null };
 
   if (titleEl) titleEl.textContent = `${u.username} — Attendance Records`;
   if (subtitleEl) {
@@ -456,16 +495,17 @@ function openUsherRecordsModal(usherId) {
   if (summaryEl) {
     summaryEl.innerHTML = `
       <div style="background: #ECFDF5; border: 1px solid #BBF7D0; border-radius: 10px; padding: 10px 12px; text-align: center;">
-        <span style="font-size: 0.72rem; font-weight: 700; color: #166534; text-transform: uppercase; display: block;">Headcount Admitted</span>
-        <strong style="font-size: 1.4rem; font-weight: 800; color: #065F46;">${s.headcount}</strong>
+        <span style="font-size: 0.72rem; font-weight: 700; color: #166534; text-transform: uppercase; display: block;">Total Admitted</span>
+        <strong style="font-size: 1.35rem; font-weight: 800; color: #065F46;">${s.headcount}</strong>
+        <span style="font-size: 0.72rem; color: #15803D; display: block;">${s.adults}A · ${s.children}C</span>
       </div>
       <div style="background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 10px; padding: 10px 12px; text-align: center;">
         <span style="font-size: 0.72rem; font-weight: 700; color: #1E40AF; text-transform: uppercase; display: block;">Door Check-Ins</span>
-        <strong style="font-size: 1.4rem; font-weight: 800; color: #1D4ED8;">${s.checkins}</strong>
+        <strong style="font-size: 1.35rem; font-weight: 800; color: #1D4ED8;">${s.checkins}</strong>
       </div>
       <div style="background: #FFFBEB; border: 1px solid #FDE68A; border-radius: 10px; padding: 10px 12px; text-align: center;">
         <span style="font-size: 0.72rem; font-weight: 700; color: #92400E; text-transform: uppercase; display: block;">Walk-In Regs</span>
-        <strong style="font-size: 1.4rem; font-weight: 800; color: #B45309;">${s.walkins}</strong>
+        <strong style="font-size: 1.35rem; font-weight: 800; color: #B45309;">${s.walkins}</strong>
       </div>
     `;
   }
@@ -478,7 +518,9 @@ function openUsherRecordsModal(usherId) {
     .filter((l) => (l.usher_id === u.id || l.details?.usher_username === u.username) && l.action !== 'login')
     .forEach((l) => {
       const name = l.registrants?.full_name || l.details?.names || l.details?.full_name || 'Door Entry';
-      const pax = Math.max(1, Number(l.details?.pax) || 1);
+      const adults = Number(l.details?.adults ?? l.details?.pax ?? 1);
+      const children = Number(l.details?.children ?? 0);
+      const pax = Math.max(1, Number(l.details?.pax ?? (adults + children)));
       const church = l.registrants?.church_affiliation || l.details?.church || l.details?.phone || 'General Fellowship';
       const time = l.created_at;
       seenLogKeys.add(`${l.registrant_id || ''}_${name}_${pax}`);
@@ -487,6 +529,8 @@ function openUsherRecordsModal(usherId) {
         isWalkin: l.action === 'new_registration',
         name,
         church,
+        adults,
+        children,
         pax,
         time,
       });
@@ -496,7 +540,9 @@ function openUsherRecordsModal(usherId) {
     .filter((ci) => ci.checked_in_by === u.id)
     .forEach((ci) => {
       const name = ci.registrants?.full_name || 'Door Attendee / Group';
-      const pax = Math.max(1, (Number(ci.adults) || 1) + (Number(ci.children) || 0));
+      const adults = Math.max(0, Number(ci.adults ?? 0));
+      const children = Math.max(0, Number(ci.children ?? 0));
+      const pax = Math.max(1, adults + children);
       const key = `${ci.registrant_id || ''}_${name}_${pax}`;
       if (!seenLogKeys.has(key)) {
         records.push({
@@ -504,6 +550,8 @@ function openUsherRecordsModal(usherId) {
           isWalkin: false,
           name,
           church: ci.registrants?.church_affiliation || ci.registrants?.category || 'General',
+          adults,
+          children,
           pax,
           time: ci.checked_in_at,
         });
@@ -534,7 +582,7 @@ function openUsherRecordsModal(usherId) {
               ${rec.type}
             </span>
             <span class="badge badge--yes" style="font-weight: 800;">
-              ${rec.pax} pax
+              ${rec.pax} (${rec.adults}A · ${rec.children}C)
             </span>
           </div>
         </div>
@@ -1020,9 +1068,12 @@ function renderUsherActivityLog() {
           : '<span class="badge" style="background:#F1F5F9; color:#475569;"><i class="bi bi-box-arrow-in-right"></i> Login</span>');
 
     const name = log.registrants?.full_name || log.details?.names || log.details?.full_name || log.details?.attendee_name || (log.action === 'login' ? `Usher: ${usherName}` : '—');
+    const a = log.details?.adults !== undefined ? Number(log.details.adults) : null;
+    const c = log.details?.children !== undefined ? Number(log.details.children) : null;
+    const totalP = log.details?.pax ?? log.details?.members ?? (a !== null ? a + (c ?? 0) : 1);
     const headcount = log.action === 'login'
       ? 'Session'
-      : (log.details?.pax ? `${log.details.pax} pax` : (log.details?.members ? `${log.details.members} pax` : '1 pax'));
+      : (a !== null ? `${totalP} (${a}A · ${c ?? 0}C)` : `${totalP} pax`);
     const details = log.registrants?.church_affiliation || log.details?.church || log.details?.church_affiliation || (log.action === 'login' ? 'Signed in to Door Station' : (log.details?.phone || 'General Fellowship'));
 
     return `

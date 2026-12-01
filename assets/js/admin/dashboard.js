@@ -8,10 +8,17 @@ import { supabase } from '../config.js';
 import { formatTime, escapeHtml } from '../utils.js';
 import { getActiveGateway } from '../sms.js';
 import { syncGatewayToPublicSettings } from './gateway.js';
+import {
+  fetchDailyAttendanceSummary,
+  renderDailyAttendanceTable,
+  exportDailyAttendanceCountsCsv,
+  exportDailyAttendanceCountsExcel,
+} from './attendance-summary.js?v=4.0';
 
 let realtimeChannel = null;
 let resizeHandlerAttached = false;
 let isRefreshing = false;
+let cachedDailySummary = null;
 
 export async function initDashboard() {
   // Bind manual refresh button
@@ -33,6 +40,18 @@ export async function initDashboard() {
         }, 500);
       }
     });
+  }
+
+  // Bind daily attendance counts export buttons
+  const csvBtn = document.getElementById('export-daily-counts-csv-btn');
+  if (csvBtn && !csvBtn.dataset.bound) {
+    csvBtn.dataset.bound = 'true';
+    csvBtn.addEventListener('click', () => exportDailyAttendanceCountsCsv(cachedDailySummary));
+  }
+  const xlsxBtn = document.getElementById('export-daily-counts-excel-btn');
+  if (xlsxBtn && !xlsxBtn.dataset.bound) {
+    xlsxBtn.dataset.bound = 'true';
+    xlsxBtn.addEventListener('click', () => exportDailyAttendanceCountsExcel(cachedDailySummary));
   }
 
   // Bind debounced window resize for high-DPI canvas
@@ -66,10 +85,22 @@ async function refreshAll(showSkeletons = false) {
     await Promise.allSettled([
       refreshStats(showSkeletons),
       refreshActivity(showSkeletons),
+      refreshDailyComparison(),
       renderTrendChart(),
     ]);
   } finally {
     isRefreshing = false;
+  }
+}
+
+async function refreshDailyComparison() {
+  const tbody = document.getElementById('dash-daily-tbody');
+  if (!tbody) return;
+  try {
+    cachedDailySummary = await fetchDailyAttendanceSummary();
+    renderDailyAttendanceTable(tbody, cachedDailySummary);
+  } catch (err) {
+    console.warn('Could not load daily attendance comparison:', err);
   }
 }
 
@@ -94,6 +125,8 @@ async function refreshStats(showSkeletons = false) {
 
   let totalRegistered = 0;
   let checkedInToday = 0;
+  let adultsToday = 0;
+  let childrenToday = 0;
   let newToday = 0;
 
   try {
@@ -108,11 +141,12 @@ async function refreshStats(showSkeletons = false) {
 
     if (checkInRes.data && checkInRes.data.length > 0) {
       checkInRes.data.forEach((row) => {
-        const pax = (Number(row.adults) || 1) + (Number(row.children) || 0);
-        checkedInToday += Math.max(1, pax);
+        const a = Math.max(0, Number(row.adults ?? 0));
+        const c = Math.max(0, Number(row.children ?? 0));
+        adultsToday += a;
+        childrenToday += c;
+        checkedInToday += a + c;
       });
-    } else {
-      checkedInToday = checkInRes.data?.length ?? 0;
     }
   } catch (err) {
     console.error('Error fetching dashboard stats:', err);
@@ -121,10 +155,10 @@ async function refreshStats(showSkeletons = false) {
   const rate = totalRegistered > 0 ? Math.min(100, Math.round((checkedInToday / totalRegistered) * 100)) : 0;
 
   const stats = [
-    { label: 'Total Registered', value: totalRegistered.toLocaleString(), icon: 'bi-people-fill', color: '#2563EB', bg: '#EFF6FF' },
-    { label: 'Checked-In Today', value: checkedInToday.toLocaleString(), icon: 'bi-person-check-fill', color: '#10B981', bg: '#ECFDF5' },
-    { label: 'Check-in Rate', value: `${rate}%`, icon: 'bi-pie-chart-fill', color: '#8B5CF6', bg: '#F5F3FF' },
-    { label: 'New Today', value: newToday.toLocaleString(), icon: 'bi-person-plus-fill', color: '#F59E0B', bg: '#FEF3C7' },
+    { label: 'Total Registered', value: totalRegistered.toLocaleString(), hint: 'All categories combined', icon: 'bi-people-fill', color: '#2563EB', bg: '#EFF6FF' },
+    { label: 'Checked-In Today', value: checkedInToday.toLocaleString(), hint: `${adultsToday.toLocaleString()} Adults · ${childrenToday.toLocaleString()} Children`, icon: 'bi-person-check-fill', color: '#10B981', bg: '#ECFDF5' },
+    { label: 'Check-in Rate', value: `${rate}%`, hint: 'Today vs registered', icon: 'bi-pie-chart-fill', color: '#8B5CF6', bg: '#F5F3FF' },
+    { label: 'New Today', value: newToday.toLocaleString(), hint: 'Registered today', icon: 'bi-person-plus-fill', color: '#F59E0B', bg: '#FEF3C7' },
   ];
 
   statGrid.innerHTML = stats.map((s) => `
@@ -136,6 +170,7 @@ async function refreshStats(showSkeletons = false) {
         </div>
       </div>
       <div class="stat-card__value">${s.value}</div>
+      <div class="stat-card__hint" style="font-size: 0.78rem; color: #64748B; margin-top: 4px; font-weight: 600;">${escapeHtml(s.hint)}</div>
     </div>
   `).join('');
 }
@@ -171,10 +206,10 @@ async function refreshActivity(showSkeletons = false) {
 
     container.innerHTML = data.map((c) => {
       const name = c.registrants?.full_name || 'Walk-in / Direct Check-in';
-      const adults = c.adults ?? 1;
-      const children = c.children ?? 0;
+      const adults = Math.max(0, Number(c.adults ?? 0));
+      const children = Math.max(0, Number(c.children ?? 0));
       const totalPax = adults + children;
-      const paxText = totalPax > 1 ? `${totalPax} pax` : '1 pax';
+      const paxText = `${totalPax} (${adults}A · ${children}C)`;
       const sexLabel = c.sex && c.sex !== 'group' ? c.sex.toUpperCase() : '';
 
       return `

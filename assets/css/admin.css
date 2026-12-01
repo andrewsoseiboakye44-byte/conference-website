@@ -2038,6 +2038,87 @@
     flex-shrink: 0 !important;
   }
 
+  /* ============================================================
+     RESPONSIVE MOBILE CARDS FOR DAILY ATTENDANCE COMPARISON TABLES
+     ============================================================ */
+  #dashboard-daily-attendance-panel .table-wrap {
+    background: transparent !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+
+  .daily-attendance-table,
+  .daily-attendance-table thead,
+  .daily-attendance-table tbody,
+  .daily-attendance-table tr,
+  .daily-attendance-table td {
+    display: block !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    box-sizing: border-box !important;
+  }
+
+  .daily-attendance-table thead {
+    display: none !important;
+  }
+
+  .daily-attendance-table tbody {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 12px !important;
+  }
+
+  .daily-attendance-table tbody tr.daily-card-row {
+    background: #FFFFFF !important;
+    border: 1.5px solid #E2E8F0 !important;
+    border-radius: 16px !important;
+    padding: 14px 16px !important;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04) !important;
+    display: flex !important;
+    flex-direction: column !important;
+  }
+
+  .daily-attendance-table tbody tr.daily-card-row--total {
+    background: #F8FAFC !important;
+    border-color: #94A3B8 !important;
+  }
+
+  .daily-attendance-table .daily-cell-date {
+    order: 1 !important;
+    padding: 0 0 8px 0 !important;
+    border-bottom: 1.5px solid #F1F5F9 !important;
+    margin-bottom: 6px !important;
+  }
+
+  .daily-attendance-table .daily-cell-adults,
+  .daily-attendance-table .daily-cell-children,
+  .daily-attendance-table .daily-cell-total,
+  .daily-attendance-table .daily-cell-compare {
+    order: 2 !important;
+    display: flex !important;
+    justify-content: space-between !important;
+    align-items: center !important;
+    padding: 5px 0 !important;
+    font-size: 0.88rem !important;
+    border-bottom: 1px solid #F8FAFC !important;
+    white-space: normal !important;
+  }
+
+  .daily-attendance-table .daily-cell-adults::before,
+  .daily-attendance-table .daily-cell-children::before,
+  .daily-attendance-table .daily-cell-total::before,
+  .daily-attendance-table .daily-cell-compare::before {
+    content: attr(data-label) !important;
+    font-weight: 600 !important;
+    color: #64748B !important;
+    font-size: 0.8rem !important;
+    margin-right: 10px !important;
+    flex-shrink: 0 !important;
+  }
+
   /* Details Modal Grid on Mobile */
   .reg-details-grid {
     grid-template-columns: 1fr !important;

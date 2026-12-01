@@ -197,6 +197,7 @@ async function loadConferenceDates() {
 
 async function refreshTodayCount() {
   const counterEl = document.getElementById('checked-in-count');
+  const breakdownEl = document.getElementById('checked-in-breakdown');
   if (!counterEl) return;
 
   try {
@@ -215,16 +216,22 @@ async function refreshTodayCount() {
         .gte('checked_in_at', start)
         .lte('checked_in_at', end);
       counterEl.textContent = count ?? 0;
+      if (breakdownEl) breakdownEl.textContent = '';
       return;
     }
 
-    let totalHeadcount = 0;
+    let totalAdults = 0;
+    let totalChildren = 0;
     (data || []).forEach((row) => {
-      const pax = (Number(row.adults) || 1) + (Number(row.children) || 0);
-      totalHeadcount += Math.max(1, pax);
+      totalAdults += Math.max(0, Number(row.adults ?? 0));
+      totalChildren += Math.max(0, Number(row.children ?? 0));
     });
 
+    const totalHeadcount = totalAdults + totalChildren;
     counterEl.textContent = totalHeadcount.toLocaleString();
+    if (breakdownEl) {
+      breakdownEl.textContent = `${totalAdults.toLocaleString()} Adult${totalAdults === 1 ? '' : 's'} · ${totalChildren.toLocaleString()} Child${totalChildren === 1 ? '' : 'ren'}`;
+    }
   } catch (err) {
     console.warn('Error refreshing today headcount:', err);
   }
@@ -272,9 +279,12 @@ async function loadRecentDoorEntries() {
 
     listEl.innerHTML = checkIns.map((ci) => {
       const matchedLog = ci.registrant_id ? logByRegId.get(ci.registrant_id) : null;
-      const pax = Math.max(1, (Number(ci.adults) || 1) + (Number(ci.children) || 0));
+      const adults = Math.max(0, Number(ci.adults ?? 0));
+      const children = Math.max(0, Number(ci.children ?? 0));
+      const pax = Math.max(1, adults + children);
       const name = ci.registrants?.full_name || matchedLog?.details?.names || 'Door Attendee / Group';
       const church = ci.registrants?.church_affiliation || matchedLog?.details?.church || ci.registrants?.category || 'General';
+      const splitTag = `${adults}A · ${children}C`;
 
       return `
         <div class="door-entry-item">
@@ -285,8 +295,8 @@ async function loadRecentDoorEntries() {
             </div>
           </div>
           <div class="door-entry-item__actions">
-            <span class="badge" style="background: #DBEAFE; color: #1E40AF; font-weight: 800;">
-              ${pax} pax
+            <span class="badge" style="background: #DBEAFE; color: #1E40AF; font-weight: 800;" title="${adults} Adults, ${children} Children">
+              ${pax} (${splitTag})
             </span>
             <button type="button" class="btn btn--ghost btn--sm undo-checkin-btn" data-checkin-id="${ci.id}" data-reg-id="${ci.registrant_id || ''}" data-name="${escapeHtml(name)}" style="color: #DC2626; padding: 4px 8px; font-size: 0.78rem;" title="Undo this check-in entry">
               <i class="bi bi-arrow-counterclockwise"></i> Undo
@@ -387,29 +397,55 @@ function setupTask1FastAttendance() {
   const searchInput = document.getElementById('registered-search-input');
   const namesInput = document.getElementById('att-names');
   const churchInput = document.getElementById('att-church');
-  const paxInput = document.getElementById('att-pax-count');
-  const btnMinus = document.getElementById('btn-pax-minus');
-  const btnPlus = document.getElementById('btn-pax-plus');
+  const adultsInput = document.getElementById('att-adults-count');
+  const childrenInput = document.getElementById('att-children-count');
+  const totalBadge = document.getElementById('att-total-badge');
   const form = document.getElementById('fast-attendance-form');
 
-  // Headcount + / - buttons
-  btnMinus?.addEventListener('click', () => {
-    const cur = Math.max(1, (parseInt(paxInput.value, 10) || 1) - 1);
-    paxInput.value = cur;
+  const updateTask1Badge = () => {
+    const adults = Math.max(0, parseInt(adultsInput?.value, 10) || 0);
+    const children = Math.max(0, parseInt(childrenInput?.value, 10) || 0);
+    const total = adults + children;
+    if (totalBadge) {
+      totalBadge.textContent = `Total: ${total} (${adults} Adult${adults === 1 ? '' : 's'} · ${children} Child${children === 1 ? '' : 'ren'})`;
+    }
+  };
+
+  document.getElementById('btn-adults-minus')?.addEventListener('click', () => {
+    adultsInput.value = String(Math.max(0, (parseInt(adultsInput.value, 10) || 0) - 1));
+    updateTask1Badge();
+  });
+  document.getElementById('btn-adults-plus')?.addEventListener('click', () => {
+    adultsInput.value = String((parseInt(adultsInput.value, 10) || 0) + 1);
+    updateTask1Badge();
+  });
+  document.getElementById('btn-children-minus')?.addEventListener('click', () => {
+    childrenInput.value = String(Math.max(0, (parseInt(childrenInput.value, 10) || 0) - 1));
+    updateTask1Badge();
+  });
+  document.getElementById('btn-children-plus')?.addEventListener('click', () => {
+    childrenInput.value = String((parseInt(childrenInput.value, 10) || 0) + 1);
+    updateTask1Badge();
   });
 
-  btnPlus?.addEventListener('click', () => {
-    const cur = (parseInt(paxInput.value, 10) || 1) + 1;
-    paxInput.value = cur;
-  });
+  adultsInput?.addEventListener('input', updateTask1Badge);
+  childrenInput?.addEventListener('input', updateTask1Badge);
 
-  // Headcount Preset Chips
-  document.querySelectorAll('.pax-preset').forEach((btn) => {
+  document.querySelectorAll('.adults-preset').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const val = parseInt(btn.dataset.val, 10) || 1;
-      paxInput.value = val;
+      adultsInput.value = String(parseInt(btn.dataset.val, 10) || 0);
+      updateTask1Badge();
     });
   });
+
+  document.querySelectorAll('.children-preset').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      childrenInput.value = String(parseInt(btn.dataset.val, 10) || 0);
+      updateTask1Badge();
+    });
+  });
+
+  updateTask1Badge();
 
   // Live Auto-complete from registrants database
   if (searchInput) {
@@ -466,7 +502,9 @@ function setupTask1FastAttendance() {
             churchInput.value = item.church_affiliation || (item.category === 'church' ? item.full_name : 'General Fellowship');
             namesInput.dataset.registrantId = item.id;
             if (item.number_of_members && item.number_of_members > 1) {
-              paxInput.value = String(item.number_of_members);
+              adultsInput.value = String(item.number_of_members);
+              childrenInput.value = '0';
+              updateTask1Badge();
             }
             const matchedBanner = document.getElementById('usher-matched-banner');
             const matchedName = document.getElementById('usher-matched-name');
@@ -476,7 +514,7 @@ function setupTask1FastAttendance() {
             }
             resultsEl.innerHTML = '';
             searchInput.value = '';
-            paxInput.focus();
+            adultsInput.focus();
           }
         });
       });
@@ -499,7 +537,9 @@ function setupTask1FastAttendance() {
 
     const names = namesInput?.value.trim();
     const church = churchInput?.value.trim();
-    const paxCount = Math.max(1, parseInt(paxInput?.value, 10) || 1);
+    const adultsCount = Math.max(0, parseInt(adultsInput?.value, 10) || 0);
+    const childrenCount = Math.max(0, parseInt(childrenInput?.value, 10) || 0);
+    const paxCount = adultsCount + childrenCount;
     const existingRegistrantId = namesInput?.dataset.registrantId || null;
 
     if (!names) {
@@ -514,6 +554,12 @@ function setupTask1FastAttendance() {
       return;
     }
 
+    if (paxCount < 1) {
+      showToast('Please count at least 1 Adult or 1 Child.', 'error');
+      adultsInput?.focus();
+      return;
+    }
+
     const submitBtn = document.getElementById('btn-submit-attendance');
     isSubmitting = true;
     if (submitBtn) {
@@ -525,7 +571,7 @@ function setupTask1FastAttendance() {
       const { data: userRes } = await supabase.auth.getUser();
       const usherUserId = userRes?.user?.id || null;
 
-      // 1. Update existing registrant if matched via quick search (never pollute registrants with fake phone numbers)
+      // 1. Update existing registrant if matched via quick search
       let regId = existingRegistrantId;
       if (regId) {
         await supabase
@@ -534,14 +580,14 @@ function setupTask1FastAttendance() {
           .eq('id', regId);
       }
 
-      // 2. Insert check-in attendance row
+      // 2. Insert check-in attendance row with separate adults and children counts
       const { error: checkInError } = await supabase
         .from('check_ins')
         .insert({
           registrant_id: regId,
           sex: paxCount > 1 ? 'group' : 'male',
-          adults: paxCount,
-          children: 0,
+          adults: adultsCount,
+          children: childrenCount,
           checked_in_by: usherUserId,
           checked_in_at: getIsoSessionTimestamp(selectedSessionDate),
         });
@@ -556,18 +602,22 @@ function setupTask1FastAttendance() {
         details: {
           names,
           church,
+          adults: adultsCount,
+          children: childrenCount,
           pax: paxCount,
           session_date: selectedSessionDate,
           usher_username: currentProfile?.username || 'usher',
         },
       });
 
-      showToast(`Admitted ${paxCount} person(s) (${names})! Attendance recorded.`, 'success');
+      showToast(`Admitted ${paxCount} (${adultsCount} Adult, ${childrenCount} Child) — ${names}!`, 'success');
 
       // Reset fields for the next person in line
       namesInput.value = '';
       churchInput.value = '';
-      paxInput.value = '1';
+      adultsInput.value = '1';
+      childrenInput.value = '0';
+      updateTask1Badge();
       delete namesInput.dataset.registrantId;
       const matchedBanner = document.getElementById('usher-matched-banner');
       if (matchedBanner) matchedBanner.hidden = true;
@@ -596,6 +646,22 @@ function setupTask2WalkInRegistration() {
   const card = document.getElementById('task2-card');
   if (!form || !card) return;
 
+  const walkinAdultsInput = document.getElementById('walkin-adults');
+  const walkinChildrenInput = document.getElementById('walkin-children');
+  const walkinTotalBadge = document.getElementById('walkin-total-badge');
+
+  const updateWalkinTotalBadge = () => {
+    const a = Math.max(0, parseInt(walkinAdultsInput?.value, 10) || 0);
+    const c = Math.max(0, parseInt(walkinChildrenInput?.value, 10) || 0);
+    if (walkinTotalBadge) {
+      walkinTotalBadge.textContent = `Total: ${a + c} (${a} Adult${a === 1 ? '' : 's'} · ${c} Child${c === 1 ? '' : 'ren'})`;
+    }
+  };
+
+  walkinAdultsInput?.addEventListener('input', updateWalkinTotalBadge);
+  walkinChildrenInput?.addEventListener('input', updateWalkinTotalBadge);
+  updateWalkinTotalBadge();
+
   // Category Tab Switching
   card.querySelectorAll('.tab').forEach((tab) => {
     tab.addEventListener('click', () => {
@@ -612,24 +678,23 @@ function setupTask2WalkInRegistration() {
         group.hidden = group.dataset.group !== pendingCategory;
       });
 
-      // Default headcount adjust for group categories
-      const paxInput = document.getElementById('walkin-pax');
-      if (paxInput && (pendingCategory === 'institution' || pendingCategory === 'church')) {
+      if (walkinAdultsInput && (pendingCategory === 'institution' || pendingCategory === 'church')) {
         const groupMembersInput = form.querySelector(`.reg-form__group[data-group="${pendingCategory}"] [name="number_of_members"]`);
-        paxInput.value = groupMembersInput?.value || '5';
-      } else if (paxInput) {
-        paxInput.value = '1';
+        walkinAdultsInput.value = groupMembersInput?.value || '5';
+      } else if (walkinAdultsInput) {
+        walkinAdultsInput.value = '1';
       }
+      updateWalkinTotalBadge();
     });
   });
 
-  // Sync delegation size input with headcount automatically
+  // Sync delegation size input with adults headcount automatically
   form.querySelectorAll('[name="number_of_members"]').forEach((input) => {
     input.addEventListener('input', () => {
-      const paxInput = document.getElementById('walkin-pax');
       const val = parseInt(input.value, 10);
-      if (paxInput && val >= 1) {
-        paxInput.value = String(val);
+      if (walkinAdultsInput && val >= 0) {
+        walkinAdultsInput.value = String(val);
+        updateWalkinTotalBadge();
       }
     });
   });
@@ -647,7 +712,9 @@ function setupTask2WalkInRegistration() {
     const church = getVal('church_affiliation') || getVal('full_name');
     const location = getVal('location');
     const invitedBy = getVal('invited_by');
-    const paxCount = Math.max(1, parseInt(document.getElementById('walkin-pax')?.value, 10) || 1);
+    const adultsCount = Math.max(0, parseInt(walkinAdultsInput?.value, 10) || 0);
+    const childrenCount = Math.max(0, parseInt(walkinChildrenInput?.value, 10) || 0);
+    const paxCount = adultsCount + childrenCount;
 
     if (!fullName) {
       showToast('Please enter the attendee or organization name.', 'error');
@@ -658,6 +725,12 @@ function setupTask2WalkInRegistration() {
     if (!rawPhone) {
       showToast('Contact phone number is required so they receive conference SMS messages.', 'error');
       activeGroup.querySelector('[name="contact_phone"]')?.focus();
+      return;
+    }
+
+    if (paxCount < 1) {
+      showToast('Please count at least 1 Adult or 1 Child.', 'error');
+      walkinAdultsInput?.focus();
       return;
     }
 
@@ -722,14 +795,14 @@ function setupTask2WalkInRegistration() {
         console.warn('Could not mirror contact to invitations:', invErr);
       }
 
-      // 3. Immediately log attendance in check_ins for the selected date
+      // 3. Immediately log attendance in check_ins for the selected date (Adults & Children split)
       const { error: checkInError } = await supabase
         .from('check_ins')
         .insert({
           registrant_id: newReg.id,
           sex: paxCount > 1 ? 'group' : 'male',
-          adults: paxCount,
-          children: 0,
+          adults: adultsCount,
+          children: childrenCount,
           checked_in_by: usherUserId,
           checked_in_at: getIsoSessionTimestamp(selectedSessionDate),
         });
@@ -745,6 +818,8 @@ function setupTask2WalkInRegistration() {
           full_name: fullName,
           church,
           phone: formattedPhone,
+          adults: adultsCount,
+          children: childrenCount,
           pax: paxCount,
           session_date: selectedSessionDate,
           usher_username: currentProfile?.username || 'usher',
@@ -758,11 +833,13 @@ function setupTask2WalkInRegistration() {
         registrantId: newReg.id,
       }).catch(() => {});
 
-      showToast(`Success! ${fullName} registered and counted (${paxCount} pax admitted).`, 'success');
+      showToast(`Success! ${fullName} registered (${adultsCount} Adult, ${childrenCount} Child admitted).`, 'success');
 
       // Reset form
       form.reset();
-      document.getElementById('walkin-pax').value = '1';
+      if (walkinAdultsInput) walkinAdultsInput.value = '1';
+      if (walkinChildrenInput) walkinChildrenInput.value = '0';
+      updateWalkinTotalBadge();
 
       await Promise.allSettled([refreshTodayCount(), loadRecentDoorEntries()]);
 
