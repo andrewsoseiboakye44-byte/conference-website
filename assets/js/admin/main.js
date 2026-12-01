@@ -16,7 +16,7 @@ import { initRegistrants } from './registrants.js?v=3.3';
 import { initInvite, initContactsDirectory, loadContactsDirectory, loadBatches } from './invite.js?v=3.8';
 import { initCampaigns, refreshCampaignView } from './campaigns.js?v=3.8';
 import { initGateway } from './gateway.js';
-import { initUsers } from './users.js?v=3.8';
+import { initUsers, refreshUsersWorkspace } from './users.js?v=3.9';
 
 const moduleInitializers = {
   dashboard: initDashboard,
@@ -306,6 +306,8 @@ async function switchView(view) {
     loadBatches?.();
   } else if (view === 'campaigns' && initialized.has('campaigns')) {
     refreshCampaignView?.();
+  } else if (view === 'users' && initialized.has('users')) {
+    refreshUsersWorkspace?.();
   } else {
     await ensureInitialized(view);
   }

@@ -8,8 +8,8 @@
   <link rel="icon" type="image/png" href="./favicon.png" />
   <link rel="apple-touch-icon" href="./assets/images/logo.png" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
-  <link rel="stylesheet" href="./assets/css/base.css?v=3.8" />
-  <link rel="stylesheet" href="./assets/css/admin.css?v=3.8" />
+  <link rel="stylesheet" href="./assets/css/base.css?v=3.9" />
+  <link rel="stylesheet" href="./assets/css/admin.css?v=3.9" />
 </head>
 
 <body class="admin-body">
@@ -1150,17 +1150,70 @@
       <!-- USERS VIEW -->
       <section class="admin-view" id="view-users">
         <div class="admin-view-header">
-          <h1>Manage Usher Accounts</h1>
+          <div>
+            <h1>Manage Ushers &amp; Door Attendance Summary</h1>
+            <p class="hint" style="margin: 4px 0 0; font-size: 0.88rem;">Create username-and-password usher accounts (no email required), view or reset forgotten passwords, and inspect every usher's event records.</p>
+          </div>
+          <div class="d-flex gap-2 flex-wrap">
+            <a href="./login.html#usher" target="_blank" rel="noopener" class="btn btn--outline btn--sm">
+              <i class="bi bi-box-arrow-up-right"></i>
+              <span>Open Usher Login</span>
+            </a>
+            <button type="button" class="btn btn--outline btn--sm" id="refresh-usher-summary-btn">
+              <i class="bi bi-arrow-clockwise"></i>
+              <span>Refresh Event Data</span>
+            </button>
+          </div>
         </div>
+
+        <!-- Summarized Event-Wide Usher Attendance Stats -->
+        <div class="stat-grid" id="usher-summary-grid" style="margin-bottom: 24px;">
+          <div class="stat-card">
+            <div class="d-flex align-items-center justify-content-between">
+              <span class="stat-card__label">Usher Accounts</span>
+              <div class="stat-icon" style="background: #EFF6FF; color: #2563EB;"><i class="bi bi-person-badge-fill"></i></div>
+            </div>
+            <div class="stat-card__value" id="usher-sum-accounts">0</div>
+            <div class="stat-card__hint" id="usher-sum-active-hint">0 active accounts</div>
+          </div>
+
+          <div class="stat-card">
+            <div class="d-flex align-items-center justify-content-between">
+              <span class="stat-card__label">Total Event Headcount</span>
+              <div class="stat-icon" style="background: #ECFDF5; color: #10B981;"><i class="bi bi-people-fill"></i></div>
+            </div>
+            <div class="stat-card__value" id="usher-sum-headcount">0</div>
+            <div class="stat-card__hint">Total people admitted by ushers</div>
+          </div>
+
+          <div class="stat-card">
+            <div class="d-flex align-items-center justify-content-between">
+              <span class="stat-card__label">Door Check-In Entries</span>
+              <div class="stat-icon" style="background: #FAF5FF; color: #9333EA;"><i class="bi bi-door-open-fill"></i></div>
+            </div>
+            <div class="stat-card__value" id="usher-sum-checkins">0</div>
+            <div class="stat-card__hint">Fast entrance admissions logged</div>
+          </div>
+
+          <div class="stat-card">
+            <div class="d-flex align-items-center justify-content-between">
+              <span class="stat-card__label">Walk-In Registrations</span>
+              <div class="stat-icon" style="background: #FFFBEB; color: #F59E0B;"><i class="bi bi-person-plus-fill"></i></div>
+            </div>
+            <div class="stat-card__value" id="usher-sum-walkins">0</div>
+            <div class="stat-card__hint">Registered at door by ushers</div>
+          </div>
+        </div>
+
         <div class="panel">
-          <h2><i class="bi bi-person-plus-fill"></i> Add Door Usher Account</h2>
+          <h2><i class="bi bi-person-plus-fill"></i> Create Door Usher Account (Username &amp; Password Only)</h2>
           <form id="add-usher-form">
             <div class="field-row">
               <div class="field">
-                <label for="usher-username-new">Usher Simple Username *</label>
-                <input id="usher-username-new" placeholder="e.g. usher2" required autocomplete="username" />
+                <label for="usher-username-new">Usher Username *</label>
+                <input id="usher-username-new" placeholder="e.g. usher1 or gate_a" required autocomplete="username" />
                 <span class="hint" style="font-size: 0.78rem; margin-top: 4px; display: block;">
-                  A simple username like <code>usher2</code> or <code>gate_usher</code>. No email needed.
+                  No email needed. Ushers log in using only this username and password.
                 </span>
               </div>
               <div class="field">
@@ -1172,13 +1225,13 @@
                   </button>
                 </div>
                 <div class="input-with-toggle">
-                  <input type="password" id="usher-password-new" placeholder="Min 6 characters (or click Generate)"
+                  <input type="text" id="usher-password-new" placeholder="Min 6 characters (or click Generate)"
                     required autocomplete="new-password" />
                   <button type="button" class="toggle-visibility" data-target="usher-password-new"
-                    title="Toggle visibility"><i class="bi bi-eye"></i></button>
+                    title="Toggle visibility"><i class="bi bi-eye-slash-fill"></i></button>
                 </div>
                 <span class="hint" style="font-size: 0.78rem; margin-top: 4px; display: block;">
-                  Click "Generate Password" to auto-create and copy a password.
+                  Saved securely so you can view or re-share it if the usher forgets.
                 </span>
               </div>
             </div>
@@ -1196,12 +1249,9 @@
             <div style="display: flex; align-items: flex-start; gap: 12px;">
               <i class="bi bi-check-circle-fill" style="color: #059669; font-size: 1.5rem; line-height: 1;"></i>
               <div style="flex: 1;">
-                <h4 style="margin: 0 0 4px; color: #065F46; font-size: 1.05rem;">Usher Account Created Successfully!
-                </h4>
+                <h4 style="margin: 0 0 4px; color: #065F46; font-size: 1.05rem;">Usher Account Ready!</h4>
                 <p style="margin: 0 0 12px; color: #047857; font-size: 0.88rem;">
-                  Share these login credentials with your usher. They will sign in at
-                  <strong>get-wisdom-conference.vercel.app/login.html</strong> under the <strong>Door Usher</strong> tab
-                  using only this username and password.
+                  Share these credentials with your usher. They can sign in immediately under the <strong>Door Usher</strong> tab using only this username and password.
                 </p>
                 <div
                   style="background: #FFFFFF; border: 1px solid #D1FAE5; border-radius: 8px; padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between;">
@@ -1227,15 +1277,22 @@
             </div>
           </div>
         </div>
+
         <div class="panel">
-          <h2><i class="bi bi-people-fill"></i> Existing Ushers</h2>
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px;">
+            <div>
+              <h2 style="margin: 0;"><i class="bi bi-people-fill"></i> Ushers &amp; Individual Data Summary</h2>
+              <p class="hint" style="margin: 2px 0 0; font-size: 0.84rem;">View or copy any usher's saved password, generate a new password, or inspect all attendees recorded by each usher.</p>
+            </div>
+          </div>
           <div class="table-wrap">
             <table class="data-table" id="ushers-table">
               <thead>
                 <tr>
                   <th>Username</th>
-                  <th>Account Status</th>
-                  <th>Created On</th>
+                  <th>Saved Password</th>
+                  <th>Records Summary</th>
+                  <th>Status</th>
                   <th>Manage Actions</th>
                 </tr>
               </thead>
@@ -1249,19 +1306,35 @@
             style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 10px;">
             <div>
               <h2 style="margin: 0; font-size: 1.15rem; display: flex; align-items: center; gap: 8px;">
-                <i class="bi bi-clock-history text-primary"></i> Usher Door Check-in &amp; Activity Audit Log
+                <i class="bi bi-clock-history text-primary"></i> Event Door Attendance &amp; Usher Records Log
               </h2>
-              <p class="hint" style="margin: 2px 0 0; font-size: 0.84rem;">Real-time door activity records submitted by
-                usher accounts at the entrance.</p>
+              <p class="hint" style="margin: 2px 0 0; font-size: 0.84rem;">Combined live records submitted by all ushers across the event.</p>
             </div>
-            <button class="btn btn--outline btn--sm" id="refresh-usher-activity-btn" type="button">
-              <i class="bi bi-arrow-clockwise"></i> Refresh Log
-            </button>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+              <span id="audit-summary-pill" class="badge" style="background: #EFF6FF; color: #1D4ED8; font-weight: 700; padding: 6px 12px; border-radius: 999px;">0 entries · 0 pax</span>
+              <button class="btn btn--outline btn--sm" id="refresh-usher-activity-btn" type="button">
+                <i class="bi bi-arrow-clockwise"></i> Refresh Log
+              </button>
+            </div>
           </div>
+
+          <div class="table-toolbar" style="margin-bottom: 14px;">
+            <select id="audit-filter-usher">
+              <option value="">All Ushers (Combined Event View)</option>
+            </select>
+            <select id="audit-filter-action">
+              <option value="">All Activity Types</option>
+              <option value="check_in">Door Check-Ins Only</option>
+              <option value="new_registration">Walk-In Registrations Only</option>
+              <option value="login">Usher Logins Only</option>
+            </select>
+          </div>
+
           <div class="table-wrap">
             <table class="data-table" id="usher-activity-table">
               <thead>
                 <tr>
+                  <th>Usher</th>
                   <th>Action</th>
                   <th>Attendee / Group</th>
                   <th>Headcount</th>
@@ -1271,8 +1344,7 @@
               </thead>
               <tbody id="usher-activity-tbody">
                 <tr>
-                  <td colspan="5" style="text-align: center; color: #94A3B8; padding: 20px;">Loading usher activity log…
-                  </td>
+                  <td colspan="6" style="text-align: center; color: #94A3B8; padding: 20px;">Loading usher activity log…</td>
                 </tr>
               </tbody>
             </table>
@@ -1807,7 +1879,74 @@
     </div>
   </dialog>
 
-  <script type="module" src="./assets/js/admin/main.js?v=3.8"></script>
+  <!-- ============ Usher Individual Records & Summary Modal ============ -->
+  <dialog id="usher-records-modal" class="modal" style="max-width: 680px; width: 95%;">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; border-bottom: 1px solid #E2E8F0; padding-bottom: 12px;">
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <i class="bi bi-person-vcard-fill text-primary" style="font-size: 1.3rem;"></i>
+        <div>
+          <h2 id="usher-records-title" style="margin: 0; font-size: 1.15rem; color: #0F172A;">Usher Attendance Records</h2>
+          <p id="usher-records-subtitle" style="margin: 2px 0 0; font-size: 0.8rem; color: #64748B;">Saved account summary and door submissions</p>
+        </div>
+      </div>
+      <button type="button" class="btn btn--ghost btn--sm modal__close-btn" id="usher-records-close-x" aria-label="Close dialog">
+        <i class="bi bi-x-lg"></i>
+      </button>
+    </div>
+
+    <div id="usher-records-summary" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px;">
+      <!-- Populated dynamically -->
+    </div>
+
+    <div id="usher-records-list" style="max-height: 360px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;">
+      <!-- Populated dynamically -->
+    </div>
+
+    <div class="btn-row" style="margin-top: 16px;">
+      <button type="button" class="btn btn--outline" id="usher-records-copy-creds-btn">
+        <i class="bi bi-clipboard"></i> Copy Usher Credentials
+      </button>
+      <button type="button" class="btn btn--primary" id="usher-records-close-btn">Close</button>
+    </div>
+  </dialog>
+
+  <!-- ============ Usher Password Reset / Generate Modal ============ -->
+  <dialog id="usher-password-modal" class="modal" style="max-width: 460px; width: 94%;">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; border-bottom: 1px solid #E2E8F0; padding-bottom: 12px;">
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <i class="bi bi-key-fill text-primary" style="font-size: 1.25rem;"></i>
+        <h2 style="margin: 0; font-size: 1.12rem; color: #0F172A;">Generate / Reset Usher Password</h2>
+      </div>
+      <button type="button" class="btn btn--ghost btn--sm modal__close-btn" id="usher-pwd-close-x" aria-label="Close dialog">
+        <i class="bi bi-x-lg"></i>
+      </button>
+    </div>
+
+    <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px;">
+      <span style="font-size: 0.78rem; color: #64748B; text-transform: uppercase; font-weight: 700; display: block;">Usher Username</span>
+      <strong id="usher-pwd-modal-username" style="font-size: 1.05rem; color: #0F172A;"></strong>
+    </div>
+
+    <div class="field">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+        <label for="usher-pwd-modal-input" style="margin: 0;">New Password *</label>
+        <button type="button" class="btn btn--outline btn--sm" id="usher-pwd-modal-gen-btn" style="padding: 2px 10px; font-size: 0.78rem; font-weight: 700;">
+          <i class="bi bi-dice-5-fill text-primary"></i> Generate New
+        </button>
+      </div>
+      <input type="text" id="usher-pwd-modal-input" placeholder="Minimum 6 characters" autocomplete="off" style="font-family: monospace; font-weight: 700;" />
+      <span class="hint" style="font-size: 0.78rem; margin-top: 4px; display: block;">You can view &amp; copy this saved password anytime from Existing Ushers.</span>
+    </div>
+
+    <div class="btn-row">
+      <button type="button" class="btn btn--ghost" id="usher-pwd-cancel-btn">Cancel</button>
+      <button type="button" class="btn btn--primary" id="usher-pwd-save-btn">
+        <i class="bi bi-check2-circle"></i> Save &amp; Update Password
+      </button>
+    </div>
+  </dialog>
+
+  <script type="module" src="./assets/js/admin/main.js?v=3.9"></script>
 </body>
 
 </html>

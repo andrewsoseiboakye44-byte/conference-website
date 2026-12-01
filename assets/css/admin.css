@@ -1895,9 +1895,9 @@
   }
 
   /* ============================================================
-     RESPONSIVE MOBILE CARDS FOR USHERS TABLE
+     RESPONSIVE MOBILE CARDS FOR USHERS & EVENT AUDIT TABLES
      ============================================================ */
-  #view-users .panel:first-of-type .table-wrap {
+  #view-users .table-wrap {
     background: transparent !important;
     border: none !important;
     border-radius: 0 !important;
@@ -1910,24 +1910,32 @@
   #ushers-table thead,
   #ushers-table tbody,
   #ushers-table tr,
-  #ushers-table td {
+  #ushers-table td,
+  #usher-activity-table,
+  #usher-activity-table thead,
+  #usher-activity-table tbody,
+  #usher-activity-table tr,
+  #usher-activity-table td {
     display: block !important;
     width: 100% !important;
     min-width: 0 !important;
     box-sizing: border-box !important;
   }
 
-  #ushers-table thead {
+  #ushers-table thead,
+  #usher-activity-table thead {
     display: none !important;
   }
 
-  #ushers-table tbody {
+  #ushers-table tbody,
+  #usher-activity-table tbody {
     display: flex !important;
     flex-direction: column !important;
     gap: 12px !important;
   }
 
-  #ushers-table tbody tr.usher-card-row {
+  #ushers-table tbody tr.usher-card-row,
+  #usher-activity-table tbody tr.audit-card-row {
     background: #FFFFFF !important;
     border: 1.5px solid #E2E8F0 !important;
     border-radius: 16px !important;
@@ -1945,23 +1953,28 @@
     font-size: 1.05rem !important;
   }
 
-  #ushers-table .usher-cell-status,
-  #ushers-table .usher-cell-created {
+  #ushers-table .usher-cell-password,
+  #ushers-table .usher-cell-summary,
+  #ushers-table .usher-cell-status {
     order: 2 !important;
     display: flex !important;
     justify-content: space-between !important;
     align-items: center !important;
-    padding: 5px 0 !important;
+    gap: 10px !important;
+    padding: 6px 0 !important;
     font-size: 0.88rem !important;
     border-bottom: 1px solid #F8FAFC !important;
+    white-space: normal !important;
   }
 
-  #ushers-table .usher-cell-status::before,
-  #ushers-table .usher-cell-created::before {
+  #ushers-table .usher-cell-password::before,
+  #ushers-table .usher-cell-summary::before,
+  #ushers-table .usher-cell-status::before {
     content: attr(data-label) !important;
     font-weight: 600 !important;
     color: #64748B !important;
     font-size: 0.8rem !important;
+    flex-shrink: 0 !important;
   }
 
   #ushers-table .usher-cell-actions {
@@ -1973,7 +1986,7 @@
 
   .usher-actions-wrap {
     display: grid !important;
-    grid-template-columns: 1fr 1fr 1fr !important;
+    grid-template-columns: 1fr 1fr !important;
     gap: 8px !important;
     width: 100% !important;
   }
@@ -1985,6 +1998,44 @@
     border-radius: 10px !important;
     justify-content: center !important;
     width: 100% !important;
+  }
+
+  #usher-activity-table .audit-cell-usher {
+    order: 1 !important;
+    padding: 0 0 8px 0 !important;
+    border-bottom: 1.5px solid #F1F5F9 !important;
+    margin-bottom: 6px !important;
+    display: flex !important;
+    justify-content: space-between !important;
+    align-items: center !important;
+  }
+
+  #usher-activity-table .audit-cell-action,
+  #usher-activity-table .audit-cell-attendee,
+  #usher-activity-table .audit-cell-pax,
+  #usher-activity-table .audit-cell-details,
+  #usher-activity-table .audit-cell-time {
+    order: 2 !important;
+    display: flex !important;
+    justify-content: space-between !important;
+    align-items: center !important;
+    padding: 5px 0 !important;
+    font-size: 0.88rem !important;
+    border-bottom: 1px solid #F8FAFC !important;
+    white-space: normal !important;
+  }
+
+  #usher-activity-table .audit-cell-action::before,
+  #usher-activity-table .audit-cell-attendee::before,
+  #usher-activity-table .audit-cell-pax::before,
+  #usher-activity-table .audit-cell-details::before,
+  #usher-activity-table .audit-cell-time::before {
+    content: attr(data-label) !important;
+    font-weight: 600 !important;
+    color: #64748B !important;
+    font-size: 0.8rem !important;
+    margin-right: 10px !important;
+    flex-shrink: 0 !important;
   }
 
   /* Details Modal Grid on Mobile */

@@ -558,6 +558,7 @@ function setupTask1FastAttendance() {
           church,
           pax: paxCount,
           session_date: selectedSessionDate,
+          usher_username: currentProfile?.username || 'usher',
         },
       });
 
@@ -742,9 +743,11 @@ function setupTask2WalkInRegistration() {
         registrant_id: newReg.id,
         details: {
           full_name: fullName,
+          church,
           phone: formattedPhone,
           pax: paxCount,
           session_date: selectedSessionDate,
+          usher_username: currentProfile?.username || 'usher',
         },
       });
 
