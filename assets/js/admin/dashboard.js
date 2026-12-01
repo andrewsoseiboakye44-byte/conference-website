@@ -229,11 +229,12 @@ async function refreshActivity(showSkeletons = false) {
             .select('id, adults, children, sex, checked_in_by, checked_in_at, registrants(full_name)')
             .in('checked_in_by', usherIds)
             .order('checked_in_at', { ascending: false })
-            .limit(12)
+            .limit(15)
         : Promise.resolve({ data: [], error: null }),
     ]);
 
-    const feedItems = [];
+    const regItems = [];
+    const checkinItems = [];
 
     if (!regRes.error && Array.isArray(regRes.data)) {
       regRes.data.forEach((r) => {
@@ -246,7 +247,8 @@ async function refreshActivity(showSkeletons = false) {
           pax > 1 ? `${pax} members` : null,
         ].filter(Boolean);
 
-        feedItems.push({
+        regItems.push({
+          key: `reg-${r.id}`,
           kind: 'registration',
           name: r.full_name || 'Attendee',
           subtitle: detailParts.join(' · '),
@@ -261,7 +263,8 @@ async function refreshActivity(showSkeletons = false) {
         const children = Math.max(0, Number(c.children ?? 0));
         const totalPax = adults + children;
         const sexLabel = c.sex && c.sex !== 'group' ? ` · ${c.sex.toUpperCase()}` : '';
-        feedItems.push({
+        checkinItems.push({
+          key: `chk-${c.id}`,
           kind: 'checkin',
           name: c.registrants?.full_name || 'Walk-in / Direct Check-in',
           subtitle: `Checked in · ${totalPax} (${adults}A · ${children}C)${sexLabel}`,
@@ -270,7 +273,21 @@ async function refreshActivity(showSkeletons = false) {
       });
     }
 
-    feedItems.sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
+    // Always include at least the last 6 recent registrations alongside live usher check-ins
+    const guaranteedRegs = regItems.slice(0, 6);
+    const remainingCombined = [...regItems.slice(6), ...checkinItems]
+      .sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
+
+    const maxTotal = Math.max(20, guaranteedRegs.length + 14);
+    const mergedMap = new Map();
+    guaranteedRegs.forEach((item) => mergedMap.set(item.key, item));
+    for (const item of remainingCombined) {
+      if (mergedMap.size >= maxTotal) break;
+      mergedMap.set(item.key, item);
+    }
+
+    const feedItems = Array.from(mergedMap.values())
+      .sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
 
     if (feedItems.length === 0) {
       container.innerHTML = `
@@ -282,7 +299,7 @@ async function refreshActivity(showSkeletons = false) {
       return;
     }
 
-    container.innerHTML = feedItems.slice(0, 20).map((item) => {
+    container.innerHTML = feedItems.map((item) => {
       const isCheckin = item.kind === 'checkin';
       const iconBg = isCheckin ? '#ECFDF5' : '#EFF6FF';
       const iconColor = isCheckin ? '#10B981' : '#2563EB';
