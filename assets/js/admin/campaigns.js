@@ -6,12 +6,13 @@
 // ============================================================
 
 import { supabase } from '../config.js';
-import { sendCampaign, fetchSmsLogs } from '../sms.js';
-import { showToast, formatTime, escapeHtml } from '../utils.js';
+import { sendCampaign, fetchSmsLogs } from '../sms.js?v=3.8';
+import { showToast, formatTime, formatPhoneNumber, escapeHtml } from '../utils.js';
 
 let conferenceSettings = null;
 let recipientStats = {
   registrants: 0,
+  unregisteredInvited: 0,
   allSavedAndRegistered: 0,
 };
 
@@ -108,6 +109,33 @@ async function loadConferenceSettings() {
   }
 }
 
+export async function refreshCampaignView() {
+  await loadRecipientStats();
+  renderCampaignCards();
+  await refreshLog();
+}
+
+function normalizePhoneKey(raw) {
+  if (!raw) return '';
+  const digits = formatPhoneNumber(raw).replace(/\D/g, '');
+  return digits.length >= 9 ? digits.slice(-9) : digits;
+}
+
+async function fetchAllRows(table, selectCols) {
+  const PAGE_SIZE = 1000;
+  let all = [];
+  let from = 0;
+  while (true) {
+    const { data, error } = await supabase.from(table).select(selectCols).range(from, from + PAGE_SIZE - 1);
+    if (error) throw error;
+    const rows = data || [];
+    all = all.concat(rows);
+    if (rows.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+  return all;
+}
+
 async function loadRecipientStats() {
   try {
     // 1. Fetch exact registrant count
@@ -117,23 +145,33 @@ async function loadRecipientStats() {
     recipientStats.registrants = regCount ?? 0;
 
     // 2. Fetch distinct phone count combining registrants and invitations
-    const [{ data: regs }, { data: invs }] = await Promise.all([
-      supabase.from('registrants').select('contact_phone'),
-      supabase.from('invitations').select('contact_phone'),
+    const [regs, invs] = await Promise.all([
+      fetchAllRows('registrants', 'contact_phone'),
+      fetchAllRows('invitations', 'contact_phone, converted'),
     ]);
 
     const uniquePhones = new Set();
-    (regs || []).forEach((r) => {
+    const regKeys = new Set();
+    regs.forEach((r) => {
       if (r.contact_phone && r.contact_phone.trim()) {
         uniquePhones.add(r.contact_phone.trim());
-      }
-    });
-    (invs || []).forEach((i) => {
-      if (i.contact_phone && i.contact_phone.trim()) {
-        uniquePhones.add(i.contact_phone.trim());
+        const key = normalizePhoneKey(r.contact_phone);
+        if (key) regKeys.add(key);
       }
     });
 
+    const unregKeys = new Set();
+    invs.forEach((i) => {
+      if (i.contact_phone && i.contact_phone.trim()) {
+        uniquePhones.add(i.contact_phone.trim());
+        const key = normalizePhoneKey(i.contact_phone);
+        if (!i.converted && key && !regKeys.has(key)) {
+          unregKeys.add(key);
+        }
+      }
+    });
+
+    recipientStats.unregisteredInvited = unregKeys.size;
     recipientStats.allSavedAndRegistered = Math.max(uniquePhones.size, recipientStats.registrants);
   } catch (err) {
     console.warn('Could not compute recipient statistics:', err);
@@ -188,6 +226,9 @@ function renderCampaignCards() {
             <select id="aud-${c.type}" style="width: 100%; font-size: 0.85rem; padding: 7px 10px; border-radius: 8px; border: 1.5px solid #CBD5E1; background: #FFFFFF;">
               <option value="registrants" ${c.defaultAudience === 'registrants' || !c.defaultAudience ? 'selected' : ''}>
                 Registered Attendees Only (${recipientStats.registrants} contact${recipientStats.registrants === 1 ? '' : 's'})
+              </option>
+              <option value="unregistered_invited" ${c.defaultAudience === 'unregistered_invited' ? 'selected' : ''}>
+                Invited Contacts Not Yet Registered (${recipientStats.unregisteredInvited} contact${recipientStats.unregisteredInvited === 1 ? '' : 's'})
               </option>
               <option value="all_saved_and_registered" ${c.defaultAudience === 'all_saved_and_registered' ? 'selected' : ''}>
                 All Contacts on System (${recipientStats.allSavedAndRegistered} contact${recipientStats.allSavedAndRegistered === 1 ? '' : 's'} — Registered + Directory)
@@ -309,13 +350,16 @@ async function openConfirm(campaignType) {
   // Fetch updated recipient counts
   await loadRecipientStats();
 
-  let targetCount = targetAudience === 'all_saved_and_registered' 
-    ? recipientStats.allSavedAndRegistered 
-    : recipientStats.registrants;
+  let targetCount = recipientStats.registrants;
+  let audienceLabel = 'Registered Attendees Only';
 
-  const audienceLabel = targetAudience === 'all_saved_and_registered'
-    ? 'All Registered Attendees &amp; Saved Directory Contacts'
-    : 'Registered Attendees Only';
+  if (targetAudience === 'all_saved_and_registered') {
+    targetCount = recipientStats.allSavedAndRegistered;
+    audienceLabel = 'All Registered Attendees &amp; Saved Directory Contacts';
+  } else if (targetAudience === 'unregistered_invited') {
+    targetCount = recipientStats.unregisteredInvited;
+    audienceLabel = 'Invited Contacts Not Yet Registered';
+  }
 
   if (bodyEl) {
     bodyEl.innerHTML = `

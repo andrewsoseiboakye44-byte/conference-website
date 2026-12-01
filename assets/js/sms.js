@@ -110,7 +110,7 @@ export async function getActiveGateway() {
         parsedTime = typeof confData.daily_time === 'string'
           ? JSON.parse(confData.daily_time)
           : confData.daily_time;
-      } catch {}
+      } catch { }
 
       const syncGw = parsedTime?.sms_gateway;
       if (syncGw && (syncGw.api_key || syncGw.api_key_encrypted)) {
@@ -270,7 +270,7 @@ async function directBrowserDispatch({ phone, message, gateway }) {
       });
       const data = await res.json().catch(() => null);
       if (res.ok && data && data.status !== 'error') return { ok: true, data };
-    } catch {}
+    } catch { }
 
     // 2. Try v1 Query API
     const v1Url = `https://sms.arkesel.com/sms/api?action=send-sms&api_key=${encodeURIComponent(apiKey)}&to=${encodeURIComponent(phone)}&from=${encodeURIComponent(senderId)}&sms=${encodeURIComponent(message)}`;
@@ -523,7 +523,7 @@ export async function sendRegistrationConfirmationSms({ fullName, phone, registr
       .maybeSingle();
     if (data?.conference_name) confName = data.conference_name.trim();
     if (data?.venue) venue = data.venue.trim();
-  } catch {}
+  } catch { }
 
   const cleanName = (fullName || 'there').trim();
   const cleanVenue = venue ? (venue.length > 40 ? venue.slice(0, 37) + '…' : venue) : '';
@@ -545,6 +545,27 @@ export async function sendRegistrationConfirmationSms({ fullName, phone, registr
 /**
  * Triggers a campaign send to all targeted contacts with detailed progress.
  */
+async function fetchAllPhonesFromTable(table, selectCols) {
+  const PAGE_SIZE = 1000;
+  let all = [];
+  let from = 0;
+  while (true) {
+    const { data, error } = await supabase.from(table).select(selectCols).range(from, from + PAGE_SIZE - 1);
+    if (error) throw error;
+    const rows = data || [];
+    all = all.concat(rows);
+    if (rows.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+  return all;
+}
+
+function getNormalizedPhoneKey(raw) {
+  if (!raw) return '';
+  const digits = formatPhoneNumber(raw).replace(/\D/g, '');
+  return digits.length >= 9 ? digits.slice(-9) : digits;
+}
+
 export async function sendCampaign(campaignType, extra = {}) {
   const gw = await getActiveGateway();
   if (!gw || !gw.api_key) {
@@ -557,19 +578,49 @@ export async function sendCampaign(campaignType, extra = {}) {
   const targetAudience = extra.target_audience || 'registrants';
 
   let recipients = [];
+  const invitationIdsByPhone = new Map();
+
   try {
-    if (targetAudience === 'all_saved_and_registered') {
-      const [{ data: regs }, { data: invs }] = await Promise.all([
-        supabase.from('registrants').select('contact_phone'),
-        supabase.from('invitations').select('contact_phone'),
+    if (targetAudience === 'unregistered_invited') {
+      const [regs, invs] = await Promise.all([
+        fetchAllPhonesFromTable('registrants', 'contact_phone'),
+        fetchAllPhonesFromTable('invitations', 'id, contact_phone, converted'),
+      ]);
+
+      const regKeys = new Set();
+      regs.forEach((r) => {
+        const k = getNormalizedPhoneKey(r.contact_phone);
+        if (k) regKeys.add(k);
+      });
+
+      const targetMap = new Map();
+      invs.forEach((i) => {
+        if (!i.contact_phone || i.converted) return;
+        const key = getNormalizedPhoneKey(i.contact_phone);
+        if (!key || regKeys.has(key)) return;
+        if (!targetMap.has(key)) {
+          targetMap.set(key, i.contact_phone.trim());
+        }
+        if (i.id) {
+          const list = invitationIdsByPhone.get(i.contact_phone.trim()) || [];
+          list.push(i.id);
+          invitationIdsByPhone.set(i.contact_phone.trim(), list);
+        }
+      });
+
+      recipients = Array.from(targetMap.values());
+    } else if (targetAudience === 'all_saved_and_registered') {
+      const [regs, invs] = await Promise.all([
+        fetchAllPhonesFromTable('registrants', 'contact_phone'),
+        fetchAllPhonesFromTable('invitations', 'contact_phone'),
       ]);
       const set = new Set();
-      (regs || []).forEach((r) => r.contact_phone && set.add(r.contact_phone.trim()));
-      (invs || []).forEach((i) => i.contact_phone && set.add(i.contact_phone.trim()));
+      regs.forEach((r) => r.contact_phone && set.add(r.contact_phone.trim()));
+      invs.forEach((i) => i.contact_phone && set.add(i.contact_phone.trim()));
       recipients = Array.from(set);
     } else {
-      const { data: regs } = await supabase.from('registrants').select('contact_phone');
-      recipients = (regs || []).map((r) => r.contact_phone).filter(Boolean);
+      const regs = await fetchAllPhonesFromTable('registrants', 'contact_phone');
+      recipients = regs.map((r) => r.contact_phone).filter(Boolean);
     }
   } catch (fetchErr) {
     console.error('Error fetching recipient contacts for broadcast:', fetchErr);
@@ -578,13 +629,18 @@ export async function sendCampaign(campaignType, extra = {}) {
 
   if (recipients.length === 0) {
     return {
-      error: { message: 'No contacts found for this audience group. Please add registrants or invite contacts first.' },
+      error: {
+        message: targetAudience === 'unregistered_invited'
+          ? 'No unregistered invited contacts found in the database.'
+          : 'No contacts found for this audience group. Please add registrants or invite contacts first.',
+      },
     };
   }
 
   let sent = 0;
   let failed = 0;
   let lastError = null;
+  const sentInvitationIds = [];
 
   for (const phone of recipients) {
     const result = await dispatchDirectSms({
@@ -595,9 +651,22 @@ export async function sendCampaign(campaignType, extra = {}) {
     });
     if (result.status === 'sent') {
       sent++;
+      const ids = invitationIdsByPhone.get(phone);
+      if (ids && ids.length) sentInvitationIds.push(...ids);
     } else {
       failed++;
       lastError = result.errorMessage;
+    }
+  }
+
+  if (sentInvitationIds.length > 0) {
+    const nowIso = new Date().toISOString();
+    for (let i = 0; i < sentInvitationIds.length; i += 100) {
+      await supabase
+        .from('invitations')
+        .update({ sms_sent: true, sms_sent_at: nowIso })
+        .in('id', sentInvitationIds.slice(i, i + 100))
+        .catch(() => {});
     }
   }
 

@@ -11,18 +11,58 @@
 import { supabase } from '../config.js';
 import { formatPhoneNumber, showToast, escapeHtml, formatDate, formatTime } from '../utils.js';
 import { renderQrCode } from '../qrcode.js';
-import { dispatchDirectSms } from '../sms.js';
+import { dispatchDirectSms } from '../sms.js?v=3.8';
 
 let parsedContacts = [];
 let allContacts = [];
+let unregisteredUniqueContacts = [];
 let confSettings = null;
 let regUrl = '';
 let isSendingBulk = false;
 let isAddingSingle = false;
+let isSendingUnregistered = false;
 let eventsBound = false;
 
+function getRegistrationUrl() {
+  if (!regUrl) {
+    regUrl = new URL('./index.html', window.location.href).href;
+  }
+  return regUrl;
+}
+
+function normalizePhoneKey(raw) {
+  if (!raw) return '';
+  const formatted = formatPhoneNumber(raw);
+  const digits = formatted.replace(/\D/g, '');
+  if (digits.length >= 9) {
+    return digits.slice(-9);
+  }
+  return digits;
+}
+
+async function fetchAllTableRows(table, selectColumns = '*', orderColumn = null) {
+  const PAGE_SIZE = 1000;
+  let allRows = [];
+  let from = 0;
+
+  while (true) {
+    let query = supabase.from(table).select(selectColumns).range(from, from + PAGE_SIZE - 1);
+    if (orderColumn) {
+      query = query.order(orderColumn, { ascending: false });
+    }
+    const { data, error } = await query;
+    if (error) throw error;
+    const rows = data || [];
+    allRows = allRows.concat(rows);
+    if (rows.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  return allRows;
+}
+
 export async function initInvite() {
-  regUrl = new URL('./index.html', window.location.href).href;
+  getRegistrationUrl();
 
   // Setup registration URL display
   const regUrlInput = document.getElementById('reg-url-input');
@@ -55,6 +95,10 @@ export async function initInvite() {
  * Initializes the standalone Invited Contacts Directory view
  */
 export async function initContactsDirectory() {
+  getRegistrationUrl();
+  if (!confSettings) {
+    await loadConferenceInfo();
+  }
   await loadContactsDirectory();
   await loadBatches();
   bindEvents();
@@ -270,6 +314,41 @@ function bindEvents() {
   document.getElementById('goto-invite-btn')?.addEventListener('click', () => {
     const navItem = document.querySelector('.admin-nav__item[data-view="invite"]');
     if (navItem) navItem.click();
+  });
+
+  // Resend SMS to Unregistered Contacts Modal triggers
+  document.getElementById('open-resend-unregistered-btn')?.addEventListener('click', openResendUnregisteredModal);
+  document.getElementById('banner-resend-unregistered-btn')?.addEventListener('click', openResendUnregisteredModal);
+  document.getElementById('open-resend-unregistered-from-invite-btn')?.addEventListener('click', openResendUnregisteredModal);
+
+  const closeUnregModal = () => {
+    if (isSendingUnregistered) return;
+    document.getElementById('resend-unregistered-modal')?.close();
+  };
+  document.getElementById('resend-unreg-close-x')?.addEventListener('click', closeUnregModal);
+  document.getElementById('resend-unreg-cancel-btn')?.addEventListener('click', closeUnregModal);
+  document.getElementById('resend-unreg-refresh-btn')?.addEventListener('click', () => refreshUnregisteredModalData(true));
+  document.getElementById('resend-unreg-batch-filter')?.addEventListener('change', updateUnregisteredModalPreview);
+  document.getElementById('resend-unreg-sms-filter')?.addEventListener('change', updateUnregisteredModalPreview);
+  document.getElementById('resend-unreg-message')?.addEventListener('input', updateResendUnregCounter);
+  document.getElementById('resend-unreg-submit-btn')?.addEventListener('click', handleSendToUnregistered);
+
+  document.getElementById('resend-tpl-reminder')?.addEventListener('click', () => {
+    const msgEl = document.getElementById('resend-unreg-message');
+    const confName = confSettings?.conference_name || 'GET-WISDOM Conference';
+    if (msgEl) {
+      msgEl.value = `Reminder: You are warmly invited to ${confName}! We noticed you haven't registered yet. Complete your free registration in 1 minute: ${getRegistrationUrl()}`;
+      updateResendUnregCounter();
+    }
+  });
+
+  document.getElementById('resend-tpl-urgent')?.addEventListener('click', () => {
+    const msgEl = document.getElementById('resend-unreg-message');
+    const confName = confSettings?.conference_name || 'GET-WISDOM Conference';
+    if (msgEl) {
+      msgEl.value = `Final Call! Registration for ${confName} is closing soon. Secure your seat now at: ${getRegistrationUrl()}`;
+      updateResendUnregCounter();
+    }
   });
 }
 
@@ -710,25 +789,94 @@ async function handleSendBulk() {
 // -------------------------------------------------------------
 
 async function loadContactsDirectory() {
+  const summaryTextEl = document.getElementById('unregistered-summary-text');
   try {
-    const { data, error } = await supabase
-      .from('invitations')
-      .select('*')
-      .order('created_at', { ascending: false });
+    const [invRows, regRows] = await Promise.all([
+      fetchAllTableRows('invitations', '*', 'created_at'),
+      fetchAllTableRows('registrants', 'id, contact_phone').catch(() => []),
+    ]);
 
-    if (error) throw error;
-    allContacts = data ?? [];
+    const regPhoneMap = new Map();
+    for (const r of regRows) {
+      const key = normalizePhoneKey(r.contact_phone);
+      if (key && !regPhoneMap.has(key)) {
+        regPhoneMap.set(key, r.id);
+      }
+    }
+
+    const missedConversions = [];
+    allContacts = invRows.map((c) => {
+      const key = normalizePhoneKey(c.contact_phone);
+      const matchedRegId = key ? regPhoneMap.get(key) : null;
+      const isConverted = Boolean(c.converted) || Boolean(matchedRegId);
+
+      if (!c.converted && matchedRegId && c.id) {
+        missedConversions.push({ id: c.id, registrant_id: matchedRegId });
+      }
+
+      return {
+        ...c,
+        converted: isConverted,
+        registrant_id: c.registrant_id || matchedRegId || null,
+      };
+    });
+
+    // Silently reconcile any invitations whose registrant phone format differed slightly
+    if (missedConversions.length > 0) {
+      Promise.allSettled(
+        missedConversions.slice(0, 50).map((item) =>
+          supabase
+            .from('invitations')
+            .update({ converted: true, registrant_id: item.registrant_id })
+            .eq('id', item.id)
+        )
+      ).catch(() => {});
+    }
 
     updateStats();
     populateBatchFilter();
     renderContactsTable();
   } catch (err) {
     console.error('Failed to load invitations:', err);
+    if (summaryTextEl) {
+      summaryTextEl.textContent = `Could not fetch contacts from database: ${err.message || 'Check permissions.'}`;
+    }
     const tbody = document.getElementById('contacts-tbody');
     if (tbody) {
-      tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: #DC2626; padding: 24px;">Failed to load contacts.</td></tr>';
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: #DC2626; padding: 24px;">Failed to load contacts from database (${escapeHtml(err.message || 'error')}).</td></tr>`;
     }
   }
+}
+
+function getDeduplicatedUnregisteredContacts({ batchLabel = '', smsFilter = 'all_unregistered' } = {}) {
+  const byPhone = new Map();
+
+  for (const c of allContacts) {
+    if (c.converted) continue;
+    if (batchLabel && c.batch_label !== batchLabel) continue;
+
+    if (smsFilter === 'sms_sent_only' && !c.sms_sent) continue;
+    if (smsFilter === 'sms_pending_only' && c.sms_sent) continue;
+
+    const key = normalizePhoneKey(c.contact_phone) || (c.contact_phone || '').trim();
+    if (!key) continue;
+
+    const existing = byPhone.get(key);
+    if (existing) {
+      existing.ids.push(c.id);
+      if (!existing.name && c.contact_name) existing.name = c.contact_name;
+    } else {
+      byPhone.set(key, {
+        ids: [c.id],
+        phone: c.contact_phone,
+        name: c.contact_name || '',
+        batch: c.batch_label || 'Direct',
+        sms_sent: Boolean(c.sms_sent),
+      });
+    }
+  }
+
+  return Array.from(byPhone.values());
 }
 
 function updateStats() {
@@ -736,6 +884,9 @@ function updateStats() {
   const sent = allContacts.filter((c) => c.sms_sent).length;
   const converted = allContacts.filter((c) => c.converted).length;
   const rate = total > 0 ? Math.round((converted / total) * 100) : 0;
+
+  unregisteredUniqueContacts = getDeduplicatedUnregisteredContacts();
+  const unregCount = unregisteredUniqueContacts.length;
 
   const totalEl = document.getElementById('invite-stat-total');
   if (totalEl) totalEl.textContent = total.toLocaleString();
@@ -748,6 +899,23 @@ function updateStats() {
 
   const rateEl = document.getElementById('invite-stat-rate');
   if (rateEl) rateEl.textContent = `${rate}% conversion rate`;
+
+  const contactsPill = document.getElementById('contacts-unregistered-pill');
+  if (contactsPill) contactsPill.textContent = unregCount.toLocaleString();
+
+  const invitePill = document.getElementById('invite-unregistered-pill');
+  if (invitePill) invitePill.textContent = unregCount.toLocaleString();
+
+  const summaryText = document.getElementById('unregistered-summary-text');
+  if (summaryText) {
+    if (total === 0) {
+      summaryText.textContent = 'No invited contacts saved in the directory yet.';
+    } else if (unregCount === 0) {
+      summaryText.textContent = 'Great news! All invited contacts on the system have registered.';
+    } else {
+      summaryText.textContent = `${unregCount.toLocaleString()} unique phone contact${unregCount === 1 ? ' has' : 's have'} not yet registered and can receive a follow-up SMS.`;
+    }
+  }
 }
 
 function populateBatchFilter() {
@@ -874,7 +1042,7 @@ function renderContactsTable() {
   // Attach action button events
   tbody.querySelectorAll('.invite-resend-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      handleSingleResend(btn.dataset.id, btn.dataset.phone, btn.dataset.name);
+      handleSingleResend(btn.dataset.id, btn.dataset.phone, btn.dataset.name, btn);
     });
   });
 
@@ -885,22 +1053,32 @@ function renderContactsTable() {
   });
 }
 
-async function handleSingleResend(id, phone, name) {
+async function handleSingleResend(id, phone, name, btnEl = null) {
   if (!confirm(`Send invitation SMS to ${name ? `${name} (${phone})` : phone}?`)) return;
 
-  const targetUrl = regUrl || new URL('./index.html', window.location.href).href;
+  if (!confSettings) {
+    await loadConferenceInfo();
+  }
+  const targetUrl = getRegistrationUrl();
+  const confName = confSettings?.conference_name || 'our Annual Conference';
   const message = document.getElementById('invite-template')?.value.trim() ||
-    `You are warmly invited to our Conference! Register here: ${targetUrl}`;
+    `You are warmly invited to ${confName}! Click here to register your attendance for free: ${targetUrl}`;
+
+  const originalHtml = btnEl ? btnEl.innerHTML : '';
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.innerHTML = '<span class="spin-animation"><i class="bi bi-arrow-repeat"></i></span> Sending…';
+  }
 
   try {
     const smsRes = await dispatchDirectSms({
       phone,
       message,
-      campaign_type: 'invite_contacts',
+      campaignType: 'invite_contacts',
     });
 
-    if (!smsRes || !smsRes.success) {
-      throw new Error(smsRes?.error || 'SMS dispatch failed');
+    if (!smsRes || smsRes.status !== 'sent') {
+      throw new Error(smsRes?.errorMessage || 'SMS dispatch failed');
     }
 
     await supabase
@@ -913,6 +1091,227 @@ async function handleSingleResend(id, phone, name) {
   } catch (err) {
     console.error('Failed to resend SMS:', err);
     showToast(`Failed to send SMS: ${err.message || 'Check gateway settings.'}`, 'error');
+  } finally {
+    if (btnEl && btnEl.isConnected) {
+      btnEl.disabled = false;
+      btnEl.innerHTML = originalHtml;
+    }
+  }
+}
+
+// -------------------------------------------------------------
+// Bulk Resend SMS to Contacts Not Yet Registered Modal
+// -------------------------------------------------------------
+
+async function openResendUnregisteredModal() {
+  const modal = document.getElementById('resend-unregistered-modal');
+  if (!modal) return;
+
+  if (!confSettings) {
+    await loadConferenceInfo();
+  }
+
+  const msgEl = document.getElementById('resend-unreg-message');
+  if (msgEl && !msgEl.value.trim()) {
+    const confName = confSettings?.conference_name || 'GET-WISDOM Conference';
+    msgEl.value = `Reminder: You are warmly invited to ${confName}! We noticed you haven't registered yet. Complete your free registration in 1 minute: ${getRegistrationUrl()}`;
+  }
+  updateResendUnregCounter();
+
+  const progressWrap = document.getElementById('resend-unreg-progress-wrap');
+  if (progressWrap) progressWrap.style.display = 'none';
+
+  // Carry over selected batch from directory toolbar if one is active
+  const currentToolbarBatch = document.getElementById('contact-filter-batch')?.value || '';
+
+  modal.showModal();
+  await refreshUnregisteredModalData(true, currentToolbarBatch);
+}
+
+async function refreshUnregisteredModalData(forceFetch = true, preferredBatch = null) {
+  const countLabel = document.getElementById('resend-unreg-count-label');
+  const previewList = document.getElementById('resend-unreg-preview-list');
+  const submitBtn = document.getElementById('resend-unreg-submit-btn');
+
+  if (countLabel) {
+    countLabel.innerHTML = '<span class="spin-animation"><i class="bi bi-arrow-repeat"></i></span> Fetching unregistered contacts from database…';
+  }
+  if (previewList) previewList.innerHTML = '';
+  if (submitBtn) submitBtn.disabled = true;
+
+  if (forceFetch) {
+    await loadContactsDirectory();
+  }
+
+  // Populate batch selector inside modal
+  const batchSelect = document.getElementById('resend-unreg-batch-filter');
+  if (batchSelect) {
+    const prevVal = preferredBatch !== null ? preferredBatch : batchSelect.value;
+    const batches = [...new Set(allContacts.filter((c) => !c.converted).map((c) => c.batch_label).filter(Boolean))];
+    batchSelect.innerHTML = '<option value="">All Batches (Everyone Not Registered)</option>' +
+      batches.map((b) => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('');
+    if (prevVal && batches.includes(prevVal)) {
+      batchSelect.value = prevVal;
+    }
+  }
+
+  updateUnregisteredModalPreview();
+}
+
+function getSelectedUnregisteredTargets() {
+  const batchLabel = document.getElementById('resend-unreg-batch-filter')?.value || '';
+  const smsFilter = document.getElementById('resend-unreg-sms-filter')?.value || 'all_unregistered';
+  return getDeduplicatedUnregisteredContacts({ batchLabel, smsFilter });
+}
+
+function updateUnregisteredModalPreview() {
+  const targets = getSelectedUnregisteredTargets();
+  const countLabel = document.getElementById('resend-unreg-count-label');
+  const previewList = document.getElementById('resend-unreg-preview-list');
+  const submitBtn = document.getElementById('resend-unreg-submit-btn');
+
+  if (countLabel) {
+    if (targets.length === 0) {
+      countLabel.innerHTML = '<i class="bi bi-check-circle-fill text-success"></i> 0 unregistered contacts match this filter';
+    } else {
+      countLabel.innerHTML = `<i class="bi bi-people-fill text-primary"></i> ${targets.length.toLocaleString()} unregistered contact${targets.length === 1 ? '' : 's'} fetched from database`;
+    }
+  }
+
+  if (previewList) {
+    if (targets.length === 0) {
+      previewList.innerHTML = '<p style="margin: 4px 0 0; color: #64748B;">Everyone in this selection has already registered, or no contacts were found.</p>';
+    } else {
+      const sample = targets.slice(0, 12);
+      const remaining = targets.length - sample.length;
+      previewList.innerHTML = `
+        <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px;">
+          ${sample.map((t) => `
+            <span style="display: inline-flex; align-items: center; gap: 4px; background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 6px; padding: 3px 8px; font-size: 0.78rem;">
+              <strong style="font-family: monospace; color: #2563EB;">${escapeHtml(t.phone)}</strong>
+              ${t.name ? `<span style="color: #334155;">(${escapeHtml(t.name)})</span>` : ''}
+            </span>
+          `).join('')}
+          ${remaining > 0 ? `<span style="font-size: 0.78rem; color: #64748B; padding: 3px 4px;">+${remaining.toLocaleString()} more…</span>` : ''}
+        </div>
+      `;
+    }
+  }
+
+  if (submitBtn) {
+    submitBtn.disabled = targets.length === 0 || isSendingUnregistered;
+    submitBtn.innerHTML = `<i class="bi bi-send-fill"></i> <span>Resend SMS (${targets.length})</span>`;
+  }
+}
+
+function updateResendUnregCounter() {
+  const msgEl = document.getElementById('resend-unreg-message');
+  const counterEl = document.getElementById('resend-unreg-counter');
+  if (!msgEl || !counterEl) return;
+  const len = msgEl.value.length;
+  const segments = Math.max(1, Math.ceil(len / 160));
+  counterEl.textContent = `${len} chars · ${segments} SMS segment${segments > 1 ? 's' : ''}`;
+}
+
+async function handleSendToUnregistered() {
+  if (isSendingUnregistered) return;
+
+  const targets = getSelectedUnregisteredTargets();
+  if (targets.length === 0) {
+    showToast('No unregistered contacts found to message.', 'info');
+    return;
+  }
+
+  const message = document.getElementById('resend-unreg-message')?.value.trim();
+  if (!message) {
+    showToast('Please enter a reminder SMS message first.', 'error');
+    document.getElementById('resend-unreg-message')?.focus();
+    return;
+  }
+
+  if (!confirm(`Send reminder SMS to ${targets.length} unregistered contact${targets.length === 1 ? '' : 's'}?`)) {
+    return;
+  }
+
+  isSendingUnregistered = true;
+  const submitBtn = document.getElementById('resend-unreg-submit-btn');
+  const cancelBtn = document.getElementById('resend-unreg-cancel-btn');
+  const progressWrap = document.getElementById('resend-unreg-progress-wrap');
+  const progressText = document.getElementById('resend-unreg-progress-text');
+  const progressPct = document.getElementById('resend-unreg-progress-pct');
+  const progressBar = document.getElementById('resend-unreg-progress-bar');
+
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = '<span class="spin-animation"><i class="bi bi-arrow-repeat"></i></span> Dispatching…';
+  }
+  if (cancelBtn) cancelBtn.disabled = true;
+  if (progressWrap) progressWrap.style.display = 'block';
+
+  let sentCount = 0;
+  let failedCount = 0;
+  let lastError = null;
+  const updatedIds = [];
+
+  try {
+    for (let i = 0; i < targets.length; i++) {
+      const target = targets[i];
+      const pct = Math.round(((i + 1) / targets.length) * 100);
+      if (progressText) {
+        progressText.textContent = `Sending ${i + 1} of ${targets.length} (${target.phone})…`;
+      }
+      if (progressPct) progressPct.textContent = `${pct}%`;
+      if (progressBar) progressBar.style.width = `${pct}%`;
+
+      const res = await dispatchDirectSms({
+        phone: target.phone,
+        message,
+        campaignType: 'invite_contacts',
+      });
+
+      if (res?.status === 'sent') {
+        sentCount++;
+        updatedIds.push(...target.ids.filter(Boolean));
+      } else {
+        failedCount++;
+        lastError = res?.errorMessage;
+      }
+    }
+
+    // Mark successfully sent rows in Supabase invitations table
+    if (updatedIds.length > 0) {
+      const nowIso = new Date().toISOString();
+      const CHUNK = 100;
+      for (let i = 0; i < updatedIds.length; i += CHUNK) {
+        await supabase
+          .from('invitations')
+          .update({ sms_sent: true, sms_sent_at: nowIso })
+          .in('id', updatedIds.slice(i, i + CHUNK));
+      }
+    }
+
+    if (sentCount > 0 && failedCount === 0) {
+      showToast(`Sent reminder SMS to all ${sentCount} unregistered contact(s)!`, 'success');
+      document.getElementById('resend-unregistered-modal')?.close();
+    } else if (sentCount > 0) {
+      showToast(`Sent ${sentCount} SMS; ${failedCount} failed (${lastError || 'check gateway'}).`, 'info');
+      document.getElementById('resend-unregistered-modal')?.close();
+    } else {
+      showToast(`SMS dispatch failed: ${lastError || 'Check SMS Gateway settings.'}`, 'error');
+    }
+
+    await loadContactsDirectory();
+    await loadBatches();
+  } catch (err) {
+    console.error('Error dispatching unregistered SMS:', err);
+    showToast(`Failed to send SMS: ${err.message || 'Check gateway settings.'}`, 'error');
+  } finally {
+    isSendingUnregistered = false;
+    if (cancelBtn) cancelBtn.disabled = false;
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = `<i class="bi bi-send-fill"></i> <span>Resend SMS (${targets.length})</span>`;
+    }
   }
 }
 

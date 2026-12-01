@@ -44,6 +44,23 @@ Deno.serve(async (req) => {
     if (campaign_type === 'invite_contacts') {
       const { data } = await admin.from('invitations').select('contact_phone').eq('batch_label', batch_label).eq('sms_sent', false);
       recipients = (data ?? []).map((r) => ({ phone: r.contact_phone }));
+    } else if (target_audience === 'unregistered_invited') {
+      const [{ data: regs }, { data: invs }] = await Promise.all([
+        admin.from('registrants').select('contact_phone'),
+        admin.from('invitations').select('contact_phone, converted').eq('converted', false),
+      ]);
+      const regPhones = new Set<string>();
+      (regs ?? []).forEach((r) => {
+        const d = (r.contact_phone || '').replace(/\D/g, '').slice(-9);
+        if (d) regPhones.add(d);
+      });
+      const phoneSet = new Set<string>();
+      (invs ?? []).forEach((i) => {
+        if (!i.contact_phone) return;
+        const d = i.contact_phone.replace(/\D/g, '').slice(-9);
+        if (d && !regPhones.has(d)) phoneSet.add(i.contact_phone);
+      });
+      recipients = Array.from(phoneSet).map((p) => ({ phone: p }));
     } else if (target_audience === 'all_saved_and_registered' || target_audience === 'all') {
       // Both registered attendees AND all saved contacts (deduplicated)
       const { data: regs } = await admin.from('registrants').select('contact_phone');

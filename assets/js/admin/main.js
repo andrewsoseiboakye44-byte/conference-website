@@ -13,8 +13,8 @@ import { initDashboard } from './dashboard.js';
 import { initConferenceInfo } from './conference-info.js';
 import { initSpeakers } from './speakers.js';
 import { initRegistrants } from './registrants.js?v=3.3';
-import { initInvite, initContactsDirectory, loadContactsDirectory, loadBatches } from './invite.js';
-import { initCampaigns } from './campaigns.js';
+import { initInvite, initContactsDirectory, loadContactsDirectory, loadBatches } from './invite.js?v=3.8';
+import { initCampaigns, refreshCampaignView } from './campaigns.js?v=3.8';
 import { initGateway } from './gateway.js';
 import { initUsers } from './users.js';
 
@@ -301,9 +301,11 @@ async function switchView(view) {
   // Re-run fresh data updates or lazy initialize
   if (view === 'dashboard' && initialized.has('dashboard')) {
     moduleInitializers.dashboard?.();
-  } else if (view === 'contacts' && initialized.has('contacts')) {
+  } else if ((view === 'contacts' || view === 'invite') && initialized.has(view)) {
     loadContactsDirectory?.();
     loadBatches?.();
+  } else if (view === 'campaigns' && initialized.has('campaigns')) {
+    refreshCampaignView?.();
   } else {
     await ensureInitialized(view);
   }
