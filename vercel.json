@@ -8,23 +8,40 @@
     {
       "source": "/api/create-usher",
       "destination": "/api/create-usher.js"
-    },
-    {
-      "source": "/.netlify/functions/send-sms",
-      "destination": "/api/send-sms.js"
-    },
-    {
-      "source": "/.netlify/functions/create-usher",
-      "destination": "/api/create-usher.js"
     }
   ],
   "headers": [
+    {
+      "source": "/api/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store, max-age=0"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        }
+      ]
+    },
     {
       "source": "/(.*)",
       "headers": [
         {
           "key": "Cache-Control",
           "value": "public, max-age=0, must-revalidate"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "SAMEORIGIN"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
         }
       ]
     }

@@ -1,19 +1,51 @@
 // ============================================================
-// Serverless Function: api/create-usher.js
-// Compatible with Vercel Serverless Functions and Netlify
-// Enables secure server-side usher account creation, password
-// reset, and cleanup without corrupting the Admin session.
+// Vercel Serverless Function: api/create-usher.js
+// Enables secure admin-only usher account creation, password
+// reset, and auth cleanup without corrupting the Admin session.
 // ============================================================
 
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://rhdqrocagrkogbztwpmg.supabase.co';
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_rmQ97GXrUaGcsGIIFrdUeg_zj_5gfeI';
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-};
+const ALLOWED_ACTIONS = new Set(['create', 'reset-password', 'delete']);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isAllowedOrigin(req) {
+  const origin = req.headers?.origin;
+  if (!origin) return null;
+
+  const extraAllowed = (process.env.ALLOWED_ORIGIN || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (extraAllowed.includes(origin)) return origin;
+
+  try {
+    const originUrl = new URL(origin);
+    const reqHost = String(req.headers?.['x-forwarded-host'] || req.headers?.host || '').toLowerCase();
+    if (reqHost && originUrl.host.toLowerCase() === reqHost) {
+      return origin;
+    }
+    if (originUrl.hostname === 'localhost' || originUrl.hostname === '127.0.0.1') {
+      return origin;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function setSecurityCorsHeaders(req, res) {
+  const allowedOrigin = isAllowedOrigin(req);
+  if (allowedOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+    res.setHeader('Vary', 'Origin');
+  }
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Cache-Control', 'no-store');
+}
 
 async function verifyAdminCaller(authHeader) {
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
@@ -31,15 +63,20 @@ async function verifyAdminCaller(authHeader) {
     const user = await userRes.json();
     if (!user?.id) return null;
 
-    const profRes = await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(user.id)}&select=role,is_active`, {
-      headers: {
-        apikey: SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${jwt}`,
-      },
-    });
+    const queryKey = SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY;
+    const queryAuth = SUPABASE_SERVICE_ROLE_KEY || jwt;
+    const profRes = await fetch(
+      `${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(user.id)}&select=role,is_active`,
+      {
+        headers: {
+          apikey: queryKey,
+          Authorization: `Bearer ${queryAuth}`,
+        },
+      }
+    );
     if (!profRes.ok) return null;
     const profs = await profRes.json();
-    if (Array.isArray(profs) && profs[0]?.role === 'admin' && profs[0]?.is_active) {
+    if (Array.isArray(profs) && profs[0]?.role === 'admin' && profs[0]?.is_active === true) {
       return { user, jwt };
     }
   } catch {
@@ -48,10 +85,10 @@ async function verifyAdminCaller(authHeader) {
   return null;
 }
 
-async function upsertProfile(userId, cleanUsername, authToken) {
+async function upsertProfile(userId, cleanUsername, callerJwt) {
   const key = SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY;
-  const bearer = SUPABASE_SERVICE_ROLE_KEY || authToken;
-  if (!bearer) return { ok: false, error: 'Missing admin authorization for profile creation' };
+  const bearer = SUPABASE_SERVICE_ROLE_KEY || callerJwt;
+  if (!bearer) return { ok: false, error: 'Missing admin authorization for profile creation.' };
 
   const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles`, {
     method: 'POST',
@@ -80,22 +117,27 @@ async function upsertProfile(userId, cleanUsername, authToken) {
 }
 
 async function processRequest(body, authHeader) {
-  const action = String(body?.action || 'create').toLowerCase();
+  const action = String(body?.action || 'create').toLowerCase().trim();
+  if (!ALLOWED_ACTIONS.has(action)) {
+    return { status: 400, data: { error: 'Invalid action requested.' } };
+  }
 
-  // Optional actions for password reset and user deletion when service role key is present
+  // Every action on this endpoint strictly requires a verified active Admin JWT.
+  const caller = await verifyAdminCaller(authHeader);
+  if (!caller) {
+    return { status: 401, data: { error: 'Admin authorization required.' } };
+  }
+
   if (action === 'reset-password') {
-    const caller = await verifyAdminCaller(authHeader);
-    if (!caller && !SUPABASE_SERVICE_ROLE_KEY) {
-      return { status: 401, data: { error: 'Admin authorization required.' } };
-    }
-    const userId = body?.user_id;
+    const userId = String(body?.user_id || '').trim();
     const password = String(body?.password || '');
-    if (!userId || password.length < 6) {
-      return { status: 400, data: { error: 'user_id and minimum 6-character password required.' } };
+    if (!UUID_RE.test(userId) || password.length < 6 || password.length > 128) {
+      return { status: 400, data: { error: 'Valid user_id and password (6-128 characters) are required.' } };
     }
     if (!SUPABASE_SERVICE_ROLE_KEY) {
       return { status: 501, data: { error: 'Service role key not configured on server.' } };
     }
+
     const res = await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
       method: 'PUT',
       headers: {
@@ -113,22 +155,28 @@ async function processRequest(body, authHeader) {
   }
 
   if (action === 'delete') {
-    const caller = await verifyAdminCaller(authHeader);
-    if (!caller && !SUPABASE_SERVICE_ROLE_KEY) {
-      return { status: 401, data: { error: 'Admin authorization required.' } };
+    const userId = String(body?.user_id || '').trim();
+    if (!UUID_RE.test(userId)) {
+      return { status: 400, data: { error: 'Valid user_id is required.' } };
     }
-    const userId = body?.user_id;
-    if (!userId) return { status: 400, data: { error: 'user_id required.' } };
     if (!SUPABASE_SERVICE_ROLE_KEY) {
       return { status: 501, data: { error: 'Service role key not configured on server.' } };
     }
-    await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
+    if (userId === caller.user.id) {
+      return { status: 400, data: { error: 'Cannot delete your own active admin account.' } };
+    }
+
+    const delRes = await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
       method: 'DELETE',
       headers: {
         apikey: SUPABASE_SERVICE_ROLE_KEY,
         Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
       },
     });
+    if (!delRes.ok && delRes.status !== 404) {
+      const delJson = await delRes.json().catch(() => null);
+      return { status: delRes.status || 400, data: { error: delJson?.msg || delJson?.message || 'Failed to delete user.' } };
+    }
     return { status: 200, data: { ok: true } };
   }
 
@@ -136,20 +184,18 @@ async function processRequest(body, authHeader) {
   const username = String(body?.username || '').trim().toLowerCase();
   const password = String(body?.password || '');
 
-  if (!username || !password || password.length < 6) {
+  if (!username || password.length < 6 || password.length > 128) {
     return {
       status: 400,
-      data: { error: 'Username and minimum 6-character password are required.' },
+      data: { error: 'Username and password (6-128 characters) are required.' },
     };
   }
 
-  const cleanUsername = username.replace(/[^a-z0-9_.-]/g, '');
+  const cleanUsername = username.replace(/[^a-z0-9_.-]/g, '').slice(0, 64);
   if (!cleanUsername) {
     return { status: 400, data: { error: 'Valid alphanumeric username is required.' } };
   }
   const email = `${cleanUsername}@usher.conference.com`;
-
-  const caller = await verifyAdminCaller(authHeader);
 
   // 1. If service role key is configured, use admin API (auto-confirms email immediately)
   if (SUPABASE_SERVICE_ROLE_KEY) {
@@ -171,11 +217,11 @@ async function processRequest(body, authHeader) {
 
       const json = await res.json().catch(() => null);
       if (res.ok && json?.id) {
-        const profResult = await upsertProfile(json.id, cleanUsername, caller?.jwt);
+        const profResult = await upsertProfile(json.id, cleanUsername, caller.jwt);
         if (!profResult.ok) {
           return { status: 500, data: { error: profResult.error } };
         }
-        return { status: 200, data: { ok: true, user: json, user_id: json.id, confirmed: true } };
+        return { status: 200, data: { ok: true, user_id: json.id, confirmed: true } };
       }
       if (json?.msg?.toLowerCase().includes('already') || json?.message?.toLowerCase().includes('already')) {
         return { status: 409, data: { error: `Usher "${cleanUsername}" already exists in authentication.`, already_exists: true } };
@@ -185,7 +231,7 @@ async function processRequest(body, authHeader) {
     }
   }
 
-  // 2. Fallback: standard signup using anon key + Admin JWT for profile creation
+  // 2. Fallback: standard signup using anon key + verified Admin JWT for profile creation
   try {
     const signupRes = await fetch(`${SUPABASE_URL}/auth/v1/signup`, {
       method: 'POST',
@@ -213,7 +259,6 @@ async function processRequest(body, authHeader) {
     const userObj = signupJson?.user || signupJson;
     const userId = userObj?.id;
 
-    // Detect Supabase obfuscated fake-200 response when email already exists & confirmation is enabled
     if (Array.isArray(userObj?.identities) && userObj.identities.length === 0) {
       return {
         status: 409,
@@ -225,8 +270,7 @@ async function processRequest(body, authHeader) {
       return { status: 500, data: { error: 'Auth signup did not return a valid user ID.' } };
     }
 
-    // Never return ok:true unless profile row was actually saved!
-    const profResult = await upsertProfile(userId, cleanUsername, caller?.jwt);
+    const profResult = await upsertProfile(userId, cleanUsername, caller.jwt);
     if (!profResult.ok) {
       return {
         status: 200,
@@ -244,7 +288,6 @@ async function processRequest(body, authHeader) {
       status: 200,
       data: {
         ok: true,
-        user: userObj,
         user_id: userId,
         confirmed: Boolean(userObj?.email_confirmed_at || signupJson?.session),
       },
@@ -254,22 +297,22 @@ async function processRequest(body, authHeader) {
   }
 }
 
-// Vercel Serverless Function entry point
 module.exports = async function handler(req, res) {
-  if (req && req.httpMethod && typeof res !== 'object' && !res?.status) {
-    return netlifyHandler(req);
-  }
-
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  setSecurityCorsHeaders(req, res);
 
   if (req.method === 'OPTIONS') {
+    if (req.headers?.origin && !isAllowedOrigin(req)) {
+      return res.status(403).end();
+    }
     return res.status(200).end();
   }
 
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
+  }
+
+  if (req.headers?.origin && !isAllowedOrigin(req)) {
+    return res.status(403).json({ error: 'Origin not allowed.' });
   }
 
   let body = req.body;
@@ -285,28 +328,3 @@ module.exports = async function handler(req, res) {
   const result = await processRequest(body, authHeader);
   return res.status(result.status).json(result.data);
 };
-
-// Netlify Functions compatibility
-async function netlifyHandler(event) {
-  if (event.httpMethod === 'OPTIONS') {
-    return { statusCode: 200, headers: CORS_HEADERS, body: 'OK' };
-  }
-  if (event.httpMethod !== 'POST') {
-    return { statusCode: 405, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Method Not Allowed' }) };
-  }
-  let body = {};
-  try {
-    body = JSON.parse(event.body || '{}');
-  } catch {
-    return { statusCode: 400, headers: CORS_HEADERS, body: JSON.stringify({ error: 'Invalid JSON payload' }) };
-  }
-  const authHeader = event.headers?.authorization || event.headers?.Authorization || '';
-  const result = await processRequest(body, authHeader);
-  return {
-    statusCode: result.status,
-    headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-    body: JSON.stringify(result.data),
-  };
-}
-
-module.exports.handler = netlifyHandler;

@@ -6,8 +6,6 @@
 
 import { supabase } from '../config.js';
 import { formatDate, formatTime, escapeHtml } from '../utils.js';
-import { getActiveGateway } from '../sms.js';
-import { syncGatewayToPublicSettings } from './gateway.js';
 import {
   fetchDailyAttendanceSummary,
   renderDailyAttendanceTable,
@@ -30,7 +28,7 @@ export async function initDashboard() {
       refreshBtn.classList.add('btn-spinning');
       const icon = refreshBtn.querySelector('i');
       if (icon) icon.classList.add('spin-animation');
-      
+
       try {
         await refreshAll(false);
       } finally {
@@ -71,12 +69,6 @@ export async function initDashboard() {
 
   await refreshAll(true);
   subscribeRealtime();
-
-  // Background sync: ensure active SMS gateway is synchronized to public settings
-  // so any attendee registering via forwarded links or public portal gets confirmation SMS
-  getActiveGateway().then((gw) => {
-    if (gw) syncGatewayToPublicSettings(gw).catch(() => {});
-  }).catch(() => {});
 }
 
 async function refreshAll(showSkeletons = false) {
@@ -152,10 +144,10 @@ async function refreshStats(showSkeletons = false) {
       supabase.from('registrants').select('id', { count: 'exact', head: true }),
       usherIds.length > 0
         ? supabase
-            .from('check_ins')
-            .select('adults, children, checked_in_by')
-            .in('checked_in_by', usherIds)
-            .gte('checked_in_at', startOfToday())
+          .from('check_ins')
+          .select('adults, children, checked_in_by')
+          .in('checked_in_by', usherIds)
+          .gte('checked_in_at', startOfToday())
         : Promise.resolve({ data: [], error: null }),
       supabase.from('registrants').select('id', { count: 'exact', head: true }).gte('created_at', startOfToday()),
     ]);
@@ -225,11 +217,11 @@ async function refreshActivity(showSkeletons = false) {
         .limit(25),
       usherIds.length > 0
         ? supabase
-            .from('check_ins')
-            .select('id, adults, children, sex, checked_in_by, checked_in_at, registrants(full_name)')
-            .in('checked_in_by', usherIds)
-            .order('checked_in_at', { ascending: false })
-            .limit(15)
+          .from('check_ins')
+          .select('id, adults, children, sex, checked_in_by, checked_in_at, registrants(full_name)')
+          .in('checked_in_by', usherIds)
+          .order('checked_in_at', { ascending: false })
+          .limit(15)
         : Promise.resolve({ data: [], error: null }),
     ]);
 
@@ -347,7 +339,7 @@ async function renderTrendChart() {
   const daysCount = 14;
   const buckets = new Array(daysCount).fill(0);
   const labels = [];
-  
+
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 

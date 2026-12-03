@@ -1,0 +1,8 @@
+.env
+.env.*
+.git/
+.vscode/
+api-php/
+supabase/
+README.md
+0.26.0

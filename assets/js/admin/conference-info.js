@@ -73,7 +73,7 @@ export async function initConferenceInfo() {
     if (addDayBtn) {
       addDayBtn.addEventListener('click', () => {
         const nextDayNum = scheduleDays.length + 1;
-        
+
         // Auto-calculate subsequent date if start_date exists
         let defaultDate = '';
         const startVal = document.getElementById('cf-start')?.value;
@@ -678,8 +678,8 @@ function updatePreview() {
     if (regStart > today) isRegClosed = true;
   }
 
-  const heroStyle = flyerSrc 
-    ? `background-image: linear-gradient(150deg, rgba(11, 19, 41, 0.90) 0%, rgba(30, 58, 138, 0.85) 100%), url('${escapeHtml(flyerSrc)}');` 
+  const heroStyle = flyerSrc
+    ? `background-image: linear-gradient(150deg, rgba(11, 19, 41, 0.90) 0%, rgba(30, 58, 138, 0.85) 100%), url('${escapeHtml(flyerSrc)}');`
     : `background: linear-gradient(150deg, #0B1329 0%, #1E3A8A 100%);`;
 
   container.innerHTML = `
@@ -845,30 +845,13 @@ async function handleSave(e) {
       note: document.getElementById('cf-momo-note')?.value.trim() || null,
     };
 
-    let existingSmsGateway = null;
-    try {
-      const { data: existingRow } = await supabase
-        .from('conference_settings')
-        .select('daily_time')
-        .limit(1)
-        .maybeSingle();
-      if (typeof existingRow?.daily_time === 'string' && existingRow.daily_time.trim().startsWith('{')) {
-        const parsedExisting = JSON.parse(existingRow.daily_time);
-        if (parsedExisting?.sms_gateway) {
-          existingSmsGateway = parsedExisting.sms_gateway;
-        }
-      }
-    } catch {}
-
     const payload = {
       conference_name: nameVal,
       theme_scripture: document.getElementById('cf-theme')?.value.trim() || null,
       venue: document.getElementById('cf-venue')?.value.trim() || null,
       start_date: document.getElementById('cf-start')?.value || null,
       end_date: document.getElementById('cf-end')?.value || null,
-      daily_time: existingSmsGateway
-        ? JSON.stringify({ summary: summaryTime || '', sms_gateway: existingSmsGateway })
-        : summaryTime,
+      daily_time: summaryTime,
       schedule: scheduleDays,
       description: document.getElementById('cf-desc')?.value.trim() || null,
       flyer_image_url: flyerUrl,
@@ -917,7 +900,6 @@ async function handleSave(e) {
           schedule: scheduleDays,
           momo: momoData,
           registration: regData,
-          ...(existingSmsGateway ? { sms_gateway: existingSmsGateway } : {}),
         });
         saveError = (await supabase.from('conference_settings').update(payload).eq('id', settingsId)).error;
       }
@@ -946,7 +928,6 @@ async function handleSave(e) {
           schedule: scheduleDays,
           momo: momoData,
           registration: regData,
-          ...(existingSmsGateway ? { sms_gateway: existingSmsGateway } : {}),
         });
         const fallbackRes = await supabase.from('conference_settings').insert(payload).select('id').single();
         saveError = fallbackRes.error;
@@ -971,7 +952,7 @@ async function handleSave(e) {
 
     try {
       localStorage.removeItem('cached_conference_settings');
-    } catch {}
+    } catch { }
 
     displayCurrentFlyer(currentFlyerUrl);
     updatePreview();
