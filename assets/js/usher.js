@@ -8,7 +8,7 @@
 import { supabase } from './config.js';
 import { requireRole, signOut } from './auth.js?v=3.8';
 import { formatPhoneNumber, showToast, debounce, escapeHtml, formatDate, formatTime } from './utils.js';
-import { sendRegistrationConfirmationSms } from './sms.js?v=3.8';
+import { sendRegistrationConfirmationSms } from './sms.js?v=4.8';
 
 let currentProfile = null;
 let currentConferenceSettings = null;

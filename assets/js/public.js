@@ -6,7 +6,7 @@
 
 import { supabase } from './config.js';
 import { formatPhoneNumber, isValidPhoneNumber, showToast, escapeHtml, formatDate } from './utils.js';
-import { sendRegistrationConfirmationSms } from './sms.js';
+import { sendRegistrationConfirmationSms } from './sms.js?v=4.8';
 
 let currentCategory = 'person';
 

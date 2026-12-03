@@ -102,11 +102,29 @@ async function callServerProxy(payload) {
 
   // 1. Primary Vercel Serverless endpoint
   try {
-    const fnRes = await fetch('/api/send-sms', {
+    let fnRes = await fetch('/api/send-sms', {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
     });
+
+    // If session token just expired, refresh session once and retry
+    if (fnRes.status === 401 && accessToken) {
+      try {
+        const { data: refreshed } = await supabase.auth.refreshSession();
+        const freshToken = refreshed?.session?.access_token || '';
+        if (freshToken && freshToken !== accessToken) {
+          accessToken = freshToken;
+          headers.Authorization = `Bearer ${freshToken}`;
+          fnRes = await fetch('/api/send-sms', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(payload),
+          });
+        }
+      } catch {}
+    }
+
     if (fnRes.status !== 404 && fnRes.status !== 405) {
       const json = await fnRes.json().catch(() => null);
       if (!fnRes.ok || (json && json.ok === false)) {

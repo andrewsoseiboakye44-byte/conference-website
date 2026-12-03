@@ -11,7 +11,7 @@
 import { supabase } from '../config.js';
 import { formatPhoneNumber, showToast, escapeHtml, formatDate, formatTime } from '../utils.js';
 import { renderQrCode } from '../qrcode.js';
-import { dispatchDirectSms } from '../sms.js?v=3.8';
+import { dispatchDirectSms } from '../sms.js?v=4.8';
 
 let parsedContacts = [];
 let allContacts = [];

@@ -6,7 +6,7 @@
 // ============================================================
 
 import { supabase } from '../config.js';
-import { sendTestSms, getActiveGateway, saveLocalGatewayConfig } from '../sms.js';
+import { sendTestSms, getActiveGateway, saveLocalGatewayConfig } from '../sms.js?v=4.8';
 import { showToast } from '../utils.js';
 
 /**

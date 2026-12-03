@@ -6,7 +6,7 @@
 
 import { supabase } from '../config.js';
 import { formatPhoneNumber, isValidPhoneNumber, debounce, downloadCsv, showToast, escapeHtml, formatDate, formatTime } from '../utils.js';
-import { sendRegistrationConfirmationSms } from '../sms.js';
+import { sendRegistrationConfirmationSms } from '../sms.js?v=4.8';
 
 let manualCategory = 'person';
 const cachedRegistrants = new Map();

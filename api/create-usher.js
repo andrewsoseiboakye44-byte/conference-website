@@ -4,9 +4,9 @@
 // reset, and auth cleanup without corrupting the Admin session.
 // ============================================================
 
-const SUPABASE_URL = process.env.SUPABASE_URL || 'https://rhdqrocagrkogbztwpmg.supabase.co';
-const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_rmQ97GXrUaGcsGIIFrdUeg_zj_5gfeI';
+const SUPABASE_URL = (process.env.SUPABASE_URL || 'https://rhdqrocagrkogbztwpmg.supabase.co').trim();
+const SUPABASE_SERVICE_ROLE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+const SUPABASE_ANON_KEY = (process.env.SUPABASE_ANON_KEY || 'sb_publishable_rmQ97GXrUaGcsGIIFrdUeg_zj_5gfeI').trim();
 
 const ALLOWED_ACTIONS = new Set(['create', 'reset-password', 'delete']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -48,8 +48,8 @@ function setSecurityCorsHeaders(req, res) {
 }
 
 async function verifyAdminCaller(authHeader) {
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const jwt = authHeader.slice(7).trim();
+  if (!authHeader || !/^Bearer\s+/i.test(authHeader)) return null;
+  const jwt = authHeader.replace(/^Bearer\s+/i, '').trim();
   if (!jwt || jwt === SUPABASE_ANON_KEY) return null;
 
   try {
@@ -63,19 +63,31 @@ async function verifyAdminCaller(authHeader) {
     const user = await userRes.json();
     if (!user?.id) return null;
 
-    const queryKey = SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY;
-    const queryAuth = SUPABASE_SERVICE_ROLE_KEY || jwt;
-    const profRes = await fetch(
-      `${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(user.id)}&select=role,is_active`,
-      {
+    const profileUrl = `${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(user.id)}&select=role,is_active`;
+    let profs = null;
+
+    if (SUPABASE_SERVICE_ROLE_KEY) {
+      try {
+        const srRes = await fetch(profileUrl, {
+          headers: {
+            apikey: SUPABASE_SERVICE_ROLE_KEY,
+            Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+          },
+        });
+        if (srRes.ok) profs = await srRes.json();
+      } catch {}
+    }
+
+    if (!Array.isArray(profs) || profs.length === 0) {
+      const jwtRes = await fetch(profileUrl, {
         headers: {
-          apikey: queryKey,
-          Authorization: `Bearer ${queryAuth}`,
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${jwt}`,
         },
-      }
-    );
-    if (!profRes.ok) return null;
-    const profs = await profRes.json();
+      });
+      if (jwtRes.ok) profs = await jwtRes.json();
+    }
+
     if (Array.isArray(profs) && profs[0]?.role === 'admin' && profs[0]?.is_active === true) {
       return { user, jwt };
     }

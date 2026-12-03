@@ -6,7 +6,7 @@
 // ============================================================
 
 import { supabase } from '../config.js';
-import { sendCampaign, fetchSmsLogs } from '../sms.js?v=3.8';
+import { sendCampaign, fetchSmsLogs } from '../sms.js?v=4.8';
 import { showToast, formatTime, formatPhoneNumber, escapeHtml } from '../utils.js';
 
 let conferenceSettings = null;
